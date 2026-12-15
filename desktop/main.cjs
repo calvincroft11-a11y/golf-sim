@@ -8,7 +8,7 @@
  * Server address: GOLF_SIM_URL if set, otherwise the one saved from the
  * first-launch setup screen (menu: Golf Sim → Change Server Address…).
  */
-const { app, BrowserWindow, Menu, ipcMain, session, shell, systemPreferences, powerSaveBlocker } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, net, session, shell, systemPreferences, powerSaveBlocker } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -29,8 +29,11 @@ function writeConfig(cfg) {
 
 /** Accept only http(s) addresses; return the origin, or null. */
 function normaliseUrl(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`; // "golf-sim.x.workers.dev" → https://…
   try {
-    const u = new URL(String(raw).trim());
+    const u = new URL(s);
     return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null;
   } catch {
     return null;
@@ -127,10 +130,18 @@ function buildMenu() {
 }
 
 // Setup screen → save the address and open the hub. Only our own file:// pages may call this.
-ipcMain.handle("golfsim:set-url", (e, raw) => {
+ipcMain.handle("golfsim:set-url", async (e, raw) => {
   if (!e.senderFrame?.url.startsWith("file:")) return { ok: false, error: "Not allowed." };
   const url = normaliseUrl(raw);
-  if (!url) return { ok: false, error: "Enter a full address starting with https://" };
+  if (!url) return { ok: false, error: "That doesn't look like a web address. It should look like golf-sim.your-name.workers.dev" };
+  // make sure it's really the golf sim before saving it
+  try {
+    const res = await net.fetch(`${url}/phone.html`, { cache: "no-store" });
+    const html = res.ok ? await res.text() : "";
+    if (!html.includes("phone-cam")) return { ok: false, error: `${url} answered, but it isn't the golf sim. Check the address npm run deploy printed.` };
+  } catch {
+    return { ok: false, error: `Couldn't reach ${url}. Check the spelling and your internet connection.` };
+  }
   writeConfig({ ...readConfig(), url });
   win.loadURL(url);
   return { ok: true };

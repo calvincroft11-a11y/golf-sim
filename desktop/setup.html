@@ -10,7 +10,7 @@
       <h1>⛳ Golf Sim</h1>
       <p>Enter the address where the golf sim is deployed. It's the URL <code>npm run deploy</code> printed, usually <code>https://golf-sim.&lt;your-subdomain&gt;.workers.dev</code>.</p>
       <form id="f">
-        <input id="url" type="url" placeholder="https://golf-sim.example.workers.dev" required autofocus spellcheck="false" />
+        <input id="url" type="text" placeholder="golf-sim.your-name.workers.dev" autofocus spellcheck="false" autocapitalize="off" />
         <button type="submit">Open hub</button>
       </form>
       <p id="err" class="err"></p>
@@ -21,8 +21,16 @@
       input.value = new URLSearchParams(location.search).get("current") || "";
       document.getElementById("f").addEventListener("submit", async (e) => {
         e.preventDefault();
+        const btn = e.submitter, err = document.getElementById("err");
+        btn.disabled = true;
+        btn.textContent = "Checking…";
+        err.textContent = "";
         const res = await window.golfDesktop.setUrl(input.value);
-        if (!res.ok) document.getElementById("err").textContent = res.error;
+        if (!res.ok) {
+          err.textContent = res.error;
+          btn.disabled = false;
+          btn.textContent = "Open hub";
+        }
       });
     </script>
   </body>
