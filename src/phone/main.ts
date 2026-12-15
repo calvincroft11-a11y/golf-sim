@@ -36,8 +36,8 @@ function setRole(r: CameraRole) {
   $("#role").textContent = r === "faceon" ? "Face-on camera" : "Down-the-line camera";
   $("#role-help").textContent =
     r === "faceon"
-      ? "Place the phone 2.5–3 m from the ball, square to the target line, at about knee height, with the target to one side of the picture."
-      : "Place the phone 2–3 m directly behind the ball on the target line, about hip height, looking at the target.";
+      ? "Place the phone 8–10 ft from the ball, square to the target line, at about knee height, with the target to one side of the picture."
+      : "Place the phone 7–10 ft directly behind the ball on the target line, about hip height, looking at the target.";
 }
 setRole(role);
 
