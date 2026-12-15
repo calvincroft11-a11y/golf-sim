@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Golf Sim · Phone camera</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛳</text></svg>" />
+  </head>
+  <body class="phone">
+    <div id="join" class="join">
+      <h1>⛳ Golf Sim camera</h1>
+      <p>Enter the code shown on your laptop.</p>
+      <input id="code" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABC234" />
+      <button id="connect" class="primary">Start camera</button>
+    </div>
+    <div id="main" hidden>
+      <div id="phone-cam"></div>
+      <div class="phone-bar">
+        <div><b id="role"></b> <span id="cam-state" class="pill"></span></div>
+        <div id="cam-msg"></div>
+        <div class="muted" id="role-help"></div>
+        <div class="row">
+          <button id="calibrate" class="primary">Calibrate</button>
+          <label class="fov">FOV <input id="fov" type="number" min="40" max="120" step="1" /></label>
+        </div>
+      </div>
+    </div>
+    <div id="status" class="muted status"></div>
+    <script type="module" src="/src/phone/main.ts"></script>
+  </body>
+</html>

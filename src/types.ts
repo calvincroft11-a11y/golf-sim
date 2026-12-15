@@ -1,0 +1,72 @@
+import type { Vec3 } from "./physics/flight";
+
+export type CameraRole = "faceon" | "dtl";
+export type Hand = "right" | "left";
+export type Source = "measured" | "estimated" | "assumed" | "simulated";
+
+export interface Metric {
+  value: number;
+  source: Source;
+}
+
+/** Face-on camera: sees forward + vertical motion in the plane of the target line. */
+export interface FaceOnMeasurement {
+  role: "faceon";
+  ballSpeedPlanar: number; // m/s, in the camera's image plane
+  launchDeg: number; // vertical
+  clubSpeed: number | null; // m/s, from club-head tracking, null if not seen
+  impactFromClub: boolean; // impact time interpolated from the club (better) vs frame midpoint
+  ballDetections: number;
+  fps: number;
+}
+
+/**
+ * Down-the-line camera: sees sideways motion relative to the target line.
+ * Raw pixel offsets are sent so the hub can convert them to metres using the
+ * face-on camera's speeds (the DTL view can't see depth on its own).
+ */
+export interface DtlMeasurement {
+  role: "dtl";
+  /** ball after impact: seconds since (estimated) impact, signed px right of target line */
+  ball: { dt: number; offPx: number }[];
+  /** club before impact: seconds before (estimated) impact, signed px right of target line */
+  club: { tau: number; offPx: number }[];
+  z0: number; // m, camera-to-ball distance (from apparent ball size)
+  fpx: number; // focal length, px (full-resolution video pixels)
+  fps: number;
+}
+
+export type Measurement = FaceOnMeasurement | DtlMeasurement;
+
+export interface Settings {
+  club: string;
+  hand: Hand;
+}
+
+export interface ShotResult {
+  id?: number;
+  at: string; // ISO time
+  club: string;
+  hand: Hand;
+  ballSpeed: Metric; // m/s
+  clubSpeed: Metric;
+  smash: Metric;
+  launchDeg: Metric;
+  directionDeg: Metric; // + = right
+  pathDeg: Metric; // + = right (in-to-out for a right-hander)
+  faceDeg: Metric; // to target, + = right
+  faceToPathDeg: Metric;
+  faceLabel: "open" | "square" | "closed";
+  attackDeg: Metric;
+  spinRpm: Metric;
+  spinAxisDeg: Metric; // + = curves right
+  carry: Metric; // m
+  total: Metric;
+  apex: Metric;
+  offline: Metric; // m at rest, + = right
+  descentDeg: Metric;
+  flightTime: number;
+  trajectory: Vec3[];
+  landIndex: number;
+  notes: string[];
+}
