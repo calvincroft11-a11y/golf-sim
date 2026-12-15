@@ -15,6 +15,7 @@ export interface ShotDebug {
   frames: GrayFrame[];
   first: number; // buffer index of frames[0] relative to k0 (negative)
   marks: { frame: number; x: number; y: number; kind: "ball" | "club" | "address" }[];
+  tImpact: number; // s, on the frames' clock
 }
 
 const BUFFER = 90;
@@ -245,6 +246,7 @@ export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr:
 
   const first = Math.max(0, k0 - 4);
   const debug: ShotDebug = {
+    tImpact,
     frames: frames.slice(first, Math.min(frames.length, k1 + 4)),
     first: first - k0,
     marks: [
@@ -318,6 +320,7 @@ export function analyseDtl(frames: GrayFrame[], k0: number, k1: number, addr: Ba
       fps,
     },
     debug: {
+      tImpact,
       frames: frames.slice(first, Math.min(frames.length, k1 + 4)),
       first: first - k0,
       marks: [

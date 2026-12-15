@@ -20,6 +20,8 @@ export interface FlightResult {
   carry: number; // m, along the ground from tee to landing
   total: number; // m, after bounce and roll
   apex: number; // m
+  apexDist: number; // m, ground distance from the tee to the point below the apex
+  apexTime: number; // s
   offlineCarry: number; // m, + = right
   offlineTotal: number;
   flightTime: number; // s
@@ -99,6 +101,8 @@ export function simulate(lc: LaunchConditions, opts: { dt?: number; groundFirmne
   const points: Vec3[] = [[0, 0, 0]];
   let t = 0;
   let apex = 0;
+  let apexDist = 0;
+  let apexTime = 0;
   let sampleT = 0;
   let prevPos = pos;
   let prevVel = vel;
@@ -124,7 +128,11 @@ export function simulate(lc: LaunchConditions, opts: { dt?: number; groundFirmne
       vel[2] + (dt / 6) * (a1[2] + 2 * a2[2] + 2 * a3[2] + a4[2]),
     ];
     t += dt;
-    apex = Math.max(apex, pos[1]);
+    if (pos[1] > apex) {
+      apex = pos[1];
+      apexDist = Math.hypot(pos[0], pos[2]);
+      apexTime = t;
+    }
     if (pos[1] < RADIUS && vel[1] < 0) break;
     if (t - sampleT >= 0.02) {
       points.push([pos[0], pos[1] - RADIUS, pos[2]]);
@@ -183,7 +191,9 @@ export function simulate(lc: LaunchConditions, opts: { dt?: number; groundFirmne
   return {
     carry: Math.hypot(land[0], land[2]),
     total: Math.hypot(end[0], end[2]),
-    apex: apex - RADIUS,
+    apex: Math.max(0, apex - RADIUS),
+    apexDist,
+    apexTime,
     offlineCarry: land[2],
     offlineTotal: end[2],
     flightTime,

@@ -28,6 +28,7 @@ export interface ImpactOutput {
   faceLabel: "open" | "square" | "closed";
   attackDeg: Metric;
   dynamicLoftDeg: number;
+  spinLoftDeg: number;
   spinRpm: Metric;
   spinAxisDeg: Metric;
   notes: string[];
@@ -91,6 +92,7 @@ export function estimateImpact(inp: ImpactInput): ImpactOutput {
     faceLabel: faceLabelFor(face, inp.hand),
     attackDeg: m(attack, "assumed"),
     dynamicLoftDeg: dl,
+    spinLoftDeg: spinLoft,
     spinRpm: m(spin, "estimated"),
     spinAxisDeg: m(axis, "estimated"),
     notes,

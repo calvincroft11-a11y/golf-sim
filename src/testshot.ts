@@ -31,6 +31,10 @@ export function fakeMeasurements(clubId: string, hand: Hand, opts: { faceDeg?: n
     impactFromClub: true,
     ballDetections: 2,
     fps: 60,
+    tempo: (() => {
+      const backswing = rnd(0.7, 0.95);
+      return { backswing, downswing: backswing / rnd(2.6, 3.4) };
+    })(),
   };
 
   const z0 = 2.5, fpx = 1000;

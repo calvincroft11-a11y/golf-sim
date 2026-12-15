@@ -1,4 +1,5 @@
 import type { Vec3 } from "./physics/flight";
+import type { Tempo } from "./vision/tempo";
 
 export type CameraRole = "faceon" | "dtl";
 export type Hand = "right" | "left";
@@ -18,6 +19,7 @@ export interface FaceOnMeasurement {
   impactFromClub: boolean; // impact time interpolated from the club (better) vs frame midpoint
   ballDetections: number;
   fps: number;
+  tempo?: Tempo | null;
 }
 
 /**
@@ -34,6 +36,7 @@ export interface DtlMeasurement {
   z0: number; // m, camera-to-ball distance (from apparent ball size)
   fpx: number; // focal length, px (full-resolution video pixels)
   fps: number;
+  tempo?: Tempo | null;
 }
 
 export type Measurement = FaceOnMeasurement | DtlMeasurement;
@@ -66,6 +69,16 @@ export interface ShotResult {
   offline: Metric; // m at rest, + = right
   descentDeg: Metric;
   flightTime: number;
+  // Added later: shots saved before these existed don't have them.
+  carryOffline?: Metric; // m where the ball first lands, + = right
+  curve?: Metric; // m, landing spot off the start line, + = right
+  apexDist?: Metric; // m downrange of the apex
+  shape?: { start: "push" | "straight" | "pull"; curve: "straight" | "draw" | "fade" | "hook" | "slice"; label: string; source: Source };
+  dynamicLoftDeg?: Metric;
+  spinLoftDeg?: Metric;
+  lowPoint?: Metric; // m along the target line from the ball, + = ahead (toward target)
+  strikeOffsetMm?: Metric; // distance from the sweet spot, direction unknown
+  tempo?: { backswing: number; downswing: number; ratio: Metric };
   trajectory: Vec3[];
   landIndex: number;
   notes: string[];

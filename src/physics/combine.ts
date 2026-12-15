@@ -1,17 +1,15 @@
 /**
  * Merge the face-on and down-the-line measurements into one shot.
  */
-import { clubById } from "./clubs";
+import { clubById, refSmash } from "./clubs";
 import { simulate } from "./flight";
 import { estimateImpact } from "./impact";
+import { classifyShot, curveOffStartLine } from "./shape";
+import { ARC_RADIUS_M, lowPointFromAttack, PLANE_DEG, strikeOffsetMm } from "./swing";
 import { DEG } from "./units";
 import type { DtlMeasurement, FaceOnMeasurement, Metric, Settings, ShotResult, Source } from "../types";
 
 const m = (value: number, source: Source): Metric => ({ value, source });
-
-/** Swing-arc geometry used to correct the club-path reading (see dtlPath). */
-const ARC_RADIUS_M = 1.6;
-const PLANE_DEG = 55;
 
 function fitSlope(points: { x: number; y: number }[]): number {
   if (points.length === 1) return points[0].y / points[0].x; // through the origin (ball's start)
@@ -107,6 +105,14 @@ export function combineShot(fo: FaceOnMeasurement, dtl: DtlMeasurement | null, s
     spinAxisDeg: imp.spinAxisDeg.value,
   });
 
+  const land = flight.points[flight.landIndex];
+  const curve = curveOffStartLine(land[0], land[2], direction.value);
+  const shape = classifyShot(direction.value, curve, flight.carry, settings.hand);
+  // Shape follows start direction and face-to-path; with neither measured it's only the default.
+  const shapeSrc: Source = direction.source === "measured" ? "simulated" : "assumed";
+
+  const tempo = fo.tempo ?? dtl?.tempo ?? null;
+
   return {
     at: new Date().toISOString(),
     club: club.id,
@@ -129,6 +135,16 @@ export function combineShot(fo: FaceOnMeasurement, dtl: DtlMeasurement | null, s
     offline: m(flight.offlineTotal, "simulated"),
     descentDeg: m(flight.descentDeg, "simulated"),
     flightTime: flight.flightTime,
+    carryOffline: m(flight.offlineCarry, "simulated"),
+    curve: m(curve, shapeSrc),
+    apexDist: m(flight.apexDist, "simulated"),
+    shape: { ...shape, source: shapeSrc },
+    dynamicLoftDeg: m(imp.dynamicLoftDeg, "estimated"),
+    spinLoftDeg: m(imp.spinLoftDeg, "estimated"),
+    lowPoint: m(lowPointFromAttack(imp.attackDeg.value), imp.attackDeg.source),
+    strikeOffsetMm:
+      imp.smash.source === "measured" ? m(strikeOffsetMm(imp.smash.value, refSmash(club)), "estimated") : m(0, "assumed"),
+    tempo: tempo ? { ...tempo, ratio: m(tempo.backswing / tempo.downswing, "measured") } : undefined,
     trajectory: flight.points.map((p) => [round(p[0]), round(p[1]), round(p[2])]),
     landIndex: flight.landIndex,
     notes,

@@ -254,7 +254,7 @@ function finalize() {
 let shots: ShotResult[] = [];
 
 function showShot(s: ShotResult) {
-  renderStats(statsEl, s);
+  renderStats(statsEl, s, shots);
   if (!view) {
     queuedShot = s;
     return;
@@ -264,6 +264,7 @@ function showShot(s: ShotResult) {
 
 async function saveShot(s: ShotResult) {
   shots.unshift(s);
+  renderStats(statsEl, s, shots); // dispersion now includes this shot
   drawHistory();
   try {
     const r = await fetch("/api/shots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: code, shot: s }) });
@@ -295,7 +296,7 @@ async function loadHistory() {
     /* offline */
   }
   drawHistory();
-  if (shots[0]) renderStats(statsEl, shots[0]);
+  if (shots[0]) renderStats(statsEl, shots[0], shots);
 }
 loadHistory();
 

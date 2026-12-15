@@ -6,6 +6,7 @@
 import { findBallAt } from "./vision/ball";
 import { buildCalibration, type Calibration } from "./vision/calibrate";
 import { ShotDetector, type ShotDebug } from "./vision/detector";
+import { analyseTempo, MotionMeter } from "./vision/tempo";
 import { rgbaToGray, type GrayFrame, type Pt } from "./vision/gray";
 import type { CameraRole, Measurement } from "./types";
 
@@ -46,6 +47,10 @@ export class CameraController {
   private message = "";
   private roiCanvas = document.createElement("canvas");
   private roiCtx = this.roiCanvas.getContext("2d", { willReadFrequently: true })!;
+  // whole-picture thumbnail for swing tempo
+  private thumbCanvas = document.createElement("canvas");
+  private thumbCtx = this.thumbCanvas.getContext("2d", { willReadFrequently: true })!;
+  private motion = new MotionMeter();
   private flash: { until: number; marks: Pt[] } | null = null;
   private statusTimer = 0;
   private stopLoop = () => {};
@@ -162,6 +167,7 @@ export class CameraController {
     this.detector = new ShotDetector(
       c,
       (m, d) => {
+        m.tempo = analyseTempo(this.motion.samples, d.tImpact);
         this.flash = { until: performance.now() + 2500, marks: d.marks.filter((k) => k.kind !== "address").map((k) => this.roiToVideo(k)) };
         this.onMeasurement(m, d);
       },
@@ -241,6 +247,14 @@ export class CameraController {
   private process(t: number) {
     const d = this.detector, c = this.calib;
     if (!d || !c) return;
+    const tw = 96, th = Math.max(1, Math.round((tw * this.video.videoHeight) / Math.max(1, this.video.videoWidth)));
+    if (this.thumbCanvas.width !== tw || this.thumbCanvas.height !== th) {
+      this.thumbCanvas.width = tw;
+      this.thumbCanvas.height = th;
+      this.motion.reset();
+    }
+    this.thumbCtx.drawImage(this.video, 0, 0, tw, th);
+    this.motion.push(rgbaToGray(this.thumbCtx.getImageData(0, 0, tw, th).data, tw, th, t));
     const w = this.roiCanvas.width, h = this.roiCanvas.height;
     this.roiCtx.drawImage(this.video, c.roi.x, c.roi.y, c.roi.w, c.roi.h, 0, 0, w, h);
     const img = this.roiCtx.getImageData(0, 0, w, h);
