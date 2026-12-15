@@ -1,3 +1,4 @@
+import { spinComponents } from "../physics/flight";
 import type { Metric, ShotResult } from "../types";
 import { fmt, lr, pathLabel, SOURCE_LABEL } from "./format";
 
@@ -24,6 +25,9 @@ export function renderStats(el: HTMLElement, s: ShotResult | null) {
     el.innerHTML = `<div class="empty">Hit a shot (or press <b>Test shot</b>) to see numbers here.</div>`;
     return;
   }
+  const { backspin, sidespin } = spinComponents(s.spinRpm.value, s.spinAxisDeg.value);
+  // derived from total spin + axis, so they carry the less certain of the two labels
+  const spinSrc: Metric = { value: 0, source: s.spinAxisDeg.source === "assumed" ? "assumed" : s.spinRpm.source };
   const faceCls = `face-${s.faceLabel}`;
   const facePct = Math.max(-1, Math.min(1, s.faceDeg.value / 8));
   const ftp = s.faceToPathDeg.value;
@@ -47,6 +51,8 @@ export function renderStats(el: HTMLElement, s: ShotResult | null) {
       ${tile("Direction", lr(s.directionDeg.value), "°", s.directionDeg)}
       ${tile("Club path", lr(s.pathDeg.value), "°", s.pathDeg, pathLabel(s.pathDeg, s.hand))}
       ${tile("Spin", fmt.rpm(s.spinRpm.value), "rpm", s.spinRpm)}
+      ${tile("Backspin", fmt.rpm(backspin), "rpm", spinSrc)}
+      ${tile("Sidespin", Math.abs(sidespin) < 50 ? "0" : `${fmt.rpm(Math.abs(sidespin))} ${sidespin > 0 ? "R" : "L"}`, "rpm", spinSrc)}
       ${tile("Spin axis", lr(s.spinAxisDeg.value), "°", s.spinAxisDeg)}
       ${tile("Apex", fmt.ft(s.apex.value), "ft", s.apex)}
     </div>

@@ -49,6 +49,14 @@ export function aeroCoefficients(speed: number, spinRadS: number): { cd: number;
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
 
+/**
+ * Split total spin into backspin (about the horizontal axis, gives lift) and
+ * sidespin (about the vertical axis, curves the ball; + = curves right).
+ */
+export function spinComponents(spinRpm: number, spinAxisDeg: number): { backspin: number; sidespin: number } {
+  return { backspin: spinRpm * Math.cos(spinAxisDeg * DEG), sidespin: spinRpm * Math.sin(spinAxisDeg * DEG) };
+}
+
 /** Unit spin axis for backspin tilted by spinAxisDeg (+ = right-curving). */
 export function spinAxisVector(directionDeg: number, spinAxisDeg: number): Vec3 {
   // Pure backspin for a ball heading +x is ω along +z. Rotate about the

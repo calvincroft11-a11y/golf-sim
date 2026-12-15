@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { simulate } from "../src/physics/flight";
+import { simulate, spinAxisVector, spinComponents } from "../src/physics/flight";
 import { CLUBS } from "../src/physics/clubs";
 import { toMps, yd } from "../src/physics/units";
 
@@ -20,5 +20,25 @@ describe("flight model vs TrackMan PGA Tour averages", () => {
     expect(simulate({ ...base, directionDeg: 0, spinAxisDeg: 15 }).offlineCarry).toBeGreaterThan(10);
     expect(simulate({ ...base, directionDeg: 0, spinAxisDeg: -15 }).offlineCarry).toBeLessThan(-10);
     expect(simulate({ ...base, directionDeg: 4, spinAxisDeg: 0 }).offlineCarry).toBeGreaterThan(10);
+  });
+});
+
+describe("spin components", () => {
+  it("splits total spin into backspin and sidespin", () => {
+    const { backspin, sidespin } = spinComponents(6000, 10);
+    expect(backspin).toBeCloseTo(6000 * Math.cos((10 * Math.PI) / 180), 6);
+    expect(sidespin).toBeCloseTo(6000 * Math.sin((10 * Math.PI) / 180), 6);
+    expect(Math.hypot(backspin, sidespin)).toBeCloseTo(6000, 6);
+  });
+  it("zero axis is pure backspin; negative axis is left sidespin", () => {
+    expect(spinComponents(3000, 0)).toEqual({ backspin: 3000, sidespin: 0 });
+    expect(spinComponents(3000, -15).sidespin).toBeLessThan(0);
+  });
+  it("matches the axis the flight model spins the ball about", () => {
+    // ball heading straight at the target: vertical part of the axis is the sidespin share
+    const ax = spinAxisVector(0, 20);
+    const { backspin, sidespin } = spinComponents(1, 20);
+    expect(Math.abs(ax[1])).toBeCloseTo(Math.abs(sidespin), 6);
+    expect(Math.abs(ax[2])).toBeCloseTo(Math.abs(backspin), 6);
   });
 });
