@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Golf Sim</title>
+    <link rel="stylesheet" href="shell.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Can't reach the hub</h1>
+      <p>The app couldn't load <code id="url"></code>.</p>
+      <p class="err" id="error"></p>
+      <p class="muted">Check your internet connection. If you redeployed under a different address, change it below.</p>
+      <div class="row">
+        <button id="retry">Try again</button>
+        <button id="setup" class="secondary">Change address…</button>
+      </div>
+    </main>
+    <script>
+      const q = new URLSearchParams(location.search);
+      document.getElementById("url").textContent = q.get("url") || "the hub";
+      document.getElementById("error").textContent = q.get("error") || "";
+      document.getElementById("retry").onclick = () => window.golfDesktop.retry();
+      document.getElementById("setup").onclick = () => window.golfDesktop.setup();
+    </script>
+  </body>
+</html>

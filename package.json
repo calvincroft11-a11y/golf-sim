@@ -9,7 +9,11 @@
     "preview": "vite preview",
     "deploy": "cf deploy",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p worker"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
+    "app": "electron .",
+    "app:dev": "GOLF_SIM_URL=http://localhost:5173 electron .",
+    "app:build": "electron-builder --mac --dir",
+    "app:dmg": "electron-builder --mac dmg"
   },
   "keywords": [],
   "author": "",
@@ -26,9 +30,36 @@
     "@types/three": "^0.187.0",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "cf": "^1.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
-  "private": true
+  "private": true,
+  "main": "desktop/main.cjs",
+  "build": {
+    "appId": "dev.golfsim.hub",
+    "productName": "Golf Sim",
+    "directories": {
+      "output": "dist-app"
+    },
+    "files": [
+      "desktop/**/*",
+      "!desktop/after-pack.cjs",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.sports",
+      "target": [
+        "dmg"
+      ],
+      "identity": null,
+      "extendInfo": {
+        "NSCameraUsageDescription": "Golf Sim uses the camera as a launch monitor to measure your shots."
+      }
+    },
+    "afterPack": "desktop/after-pack.cjs"
+  }
 }

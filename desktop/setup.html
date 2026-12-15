@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Golf Sim</title>
+    <link rel="stylesheet" href="shell.css" />
+  </head>
+  <body>
+    <main>
+      <h1>⛳ Golf Sim</h1>
+      <p>Enter the address where the golf sim is deployed. It's the URL <code>npm run deploy</code> printed, usually <code>https://golf-sim.&lt;your-subdomain&gt;.workers.dev</code>.</p>
+      <form id="f">
+        <input id="url" type="url" placeholder="https://golf-sim.example.workers.dev" required autofocus spellcheck="false" />
+        <button type="submit">Open hub</button>
+      </form>
+      <p id="err" class="err"></p>
+      <p class="muted">You can change it later from the Golf Sim menu → Change Server Address…</p>
+    </main>
+    <script>
+      const input = document.getElementById("url");
+      input.value = new URLSearchParams(location.search).get("current") || "";
+      document.getElementById("f").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const res = await window.golfDesktop.setUrl(input.value);
+        if (!res.ok) document.getElementById("err").textContent = res.error;
+      });
+    </script>
+  </body>
+</html>

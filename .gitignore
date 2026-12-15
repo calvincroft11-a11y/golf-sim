@@ -6,3 +6,4 @@ dist/
 .DS_Store
 tests/clips/*.json
 .cloudflare/
+dist-app/
