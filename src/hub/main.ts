@@ -103,6 +103,11 @@ cam.onMeasurement = (m, d) => {
   renderDebug($("#debug"), d);
   addMeasurement(m);
 };
+// keep the frames of a shot that couldn't be tracked, so you can see why
+cam.onMiss = (why, d) => {
+  renderDebug($("#debug"), d);
+  toast(why, "warn");
+};
 
 async function refreshCameraList() {
   const cams = await listCameras();

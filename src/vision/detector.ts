@@ -36,7 +36,7 @@ export class ShotDetector {
   private goneAt = -1; // buffer index of first frame without the ball
   private cooldownUntil = 0;
 
-  constructor(readonly calib: Calibration, private onShot: (m: Measurement, debug: ShotDebug) => void, private onFalseAlarm?: (why: string) => void) {
+  constructor(readonly calib: Calibration, private onShot: (m: Measurement, debug: ShotDebug) => void, private onFalseAlarm?: (why: string, debug: ShotDebug) => void) {
     this.geo = roiGeometry(calib);
   }
 
@@ -61,7 +61,8 @@ export class ShotDetector {
       case "searching": {
         const near = this.lastFound ?? g.ball;
         const found = findBallNear(f, near, g.ball, this.lastFound ? g.ball.r * 2 : g.ball.r * 10);
-        if (found && this.lastFound && Math.hypot(found.x - this.lastFound.x, found.y - this.lastFound.y) < Math.max(1, 0.35 * g.ball.r)) {
+        // a still ball's centre still wobbles a pixel or so with sensor noise and video compression
+        if (found && this.lastFound && Math.hypot(found.x - this.lastFound.x, found.y - this.lastFound.y) < Math.max(1.5, 0.35 * g.ball.r)) {
           this.stable++;
         } else {
           this.stable = found ? 1 : 0;
@@ -97,9 +98,17 @@ export class ShotDetector {
     const res = this.calib.role === "faceon" ? analyseFaceOn(this.frames, k0, k1, addr, this.geo, this.fps) : analyseDtl(this.frames, k0, k1, addr, this.geo, this.calib, this.fps);
     this.lastFound = null;
     this.stable = 0;
-    if (!res) {
+    if ("miss" in res) {
       this.state = "searching";
-      this.onFalseAlarm?.("Ball left its spot but wasn't seen flying toward the target.");
+      const first = Math.max(0, k0 - 4);
+      const debug: ShotDebug = {
+        tImpact: this.frames[k0].t,
+        frames: this.frames.slice(first, Math.min(this.frames.length, k1 + 6)),
+        first: first - k0,
+        marks: [{ frame: k0 - first, x: addr.x, y: addr.y, kind: "address" }],
+      };
+      this.lastDebug = debug;
+      this.onFalseAlarm?.(missMessage(res.miss, this.calib), debug);
       return;
     }
     this.lastDebug = res.debug;
@@ -109,53 +118,157 @@ export class ShotDetector {
   }
 }
 
+type Miss = "no-ball" | "bad-speed" | "too-early";
+
+/** Metres of flight visible in the picture beyond the ball (face-on), or null for DTL. */
+export function flightInView(c: Calibration): number | null {
+  if (c.role !== "faceon") return null;
+  const px = c.target.x >= c.ball.x ? c.roi.x + c.roi.w - c.ball.x : c.ball.x - c.roi.x;
+  return (px * c.mmPerPx) / 1000;
+}
+
+function missMessage(miss: Miss, c: Calibration): string {
+  const ahead = flightInView(c);
+  if (miss === "no-ball" && ahead !== null && ahead < 1.5)
+    return `Ball left its spot but was gone before the next frame: only ${(ahead / 0.3048).toFixed(1)} ft of its flight is in the picture. Move the camera back to 8–10 ft.`;
+  if (miss === "no-ball")
+    return "Ball left its spot but wasn't seen flying toward the target. Usually that's motion blur: add light on the hitting area so the camera can use a faster shutter.";
+  if (miss === "bad-speed") return "Ball was seen leaving but its speed didn't make sense, so the shot was skipped.";
+  return "Ball left its spot too soon after the camera got ready to look back at the swing.";
+}
+
 // ---------------------------------------------------------------------------
 
 interface BallHit {
   frame: number;
   t: number;
+  /** best estimate of the ball centre at the frame's timestamp */
   x: number;
   y: number;
+  /** false when the streak runs back to the address (impact mid-exposure): position is only approximate */
+  detached: boolean;
+}
+
+/** Box-filter a float image with half-size h using a summed-area table. */
+function boxSmooth(src: Float32Array, w: number, h: number, half: number): Float32Array {
+  const W = w + 1;
+  const sat = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) {
+      row += src[y * w + x];
+      sat[(y + 1) * W + x + 1] = sat[y * W + x + 1] + row;
+    }
+  }
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - half), y1 = Math.min(h, y + half + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - half), x1 = Math.min(w, x + half + 1);
+      const s = sat[y1 * W + x1] - sat[y0 * W + x1] - sat[y1 * W + x0] + sat[y0 * W + x0];
+      out[y * w + x] = s / ((x1 - x0) * (y1 - y0));
+    }
+  }
+  return out;
+}
+
+function median(vals: Float32Array | number[]): number {
+  const a = Array.from(vals).sort((p, q) => p - q);
+  return a.length ? a[a.length >> 1] : 0;
 }
 
 /**
- * Ball (possibly a motion streak) in frames after impact: pixels that got
- * brighter versus the last frame with the ball at address, inside a cone
- * toward the target.
+ * Ball in frames after impact: pixels that got brighter versus the last frame
+ * with the ball at address, inside a cone toward the target.
+ *
+ * Indoors, cameras pick slow shutters and a struck ball smears into a long,
+ * faint streak, often only a few grey levels above the mat. So the brightening
+ * is box-smoothed (averaging the noise away while keeping the streak) and
+ * thresholded against the measured noise rather than the ball's contrast.
+ *
+ * A streak runs from where the ball was when the exposure opened to where it
+ * was when it closed. Its trailing end therefore gives the ball's position at
+ * the frame's timestamp whatever the shutter speed, where its centre would be
+ * half an exposure late.
  */
 function trackBallOut(frames: GrayFrame[], k0: number, k1: number, addr: BallFix, inCone: (dx: number, dy: number) => number | null): BallHit[] {
   const ref = frames[k0];
+  const r = addr.r;
+  const { w, h } = ref;
   const contrast = Math.max(20, addr.ballB - addr.bgB);
-  const thr = Math.max(10, 0.2 * contrast);
-  const ballArea = Math.PI * addr.r * addr.r;
+  const half = Math.max(1, Math.round(r * 0.5));
+  const ballArea = Math.PI * r * r;
+  // the cone only depends on geometry: work it out once
+  const cone = new Float32Array(w * h).fill(NaN);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const a = inCone(x - addr.x, y - addr.y);
+    if (a !== null) cone[y * w + x] = a;
+  }
   const hits: BallHit[] = [];
-  let lastAlong = addr.r * 1.0;
+  let lastAlong = r * 1.0;
   for (let k = k1; k < frames.length; k++) {
     const f = frames[k];
-    const mask = new Uint8Array(f.w * f.h);
-    for (let y = 0; y < f.h; y++) {
-      for (let x = 0; x < f.w; x++) {
-        const i = y * f.w + x;
-        if (f.data[i] - ref.data[i] <= thr) continue;
-        const along = inCone(x - addr.x, y - addr.y);
-        if (along !== null && along > lastAlong) mask[i] = 1;
-      }
-    }
-    const blobs = findBlobs(mask, f.w, f.h, Math.max(2, Math.floor(ballArea * 0.12))).filter((b) => b.area < ballArea * 40);
+    const diff = new Float32Array(w * h);
+    for (let i = 0; i < diff.length; i++) diff[i] = f.data[i] - ref.data[i];
+    // lights flicker and exposure drifts: take out any overall shift
+    const sample: number[] = [];
+    for (let i = 0; i < diff.length; i += 7) sample.push(diff[i]);
+    const shift = median(sample);
+    for (let i = 0; i < diff.length; i++) diff[i] -= shift;
+    const sm = boxSmooth(diff, w, h, half);
+    // noise of the smoothed difference, from its median absolute deviation
+    const dev: number[] = [];
+    for (let i = 0; i < sm.length; i += 7) dev.push(Math.abs(sm[i]));
+    const sigma = 1.4826 * median(dev);
+    const thr = Math.min(Math.max(10, 0.2 * contrast), Math.max(2.5, 5 * sigma));
+    const mask = new Uint8Array(w * h);
+    for (let i = 0; i < mask.length; i++) if (sm[i] > thr && cone[i] > lastAlong) mask[i] = 1;
+    const blobs = findBlobs(mask, w, h, Math.max(2, Math.floor(ballArea * 0.12)), true).filter((b) => b.area < ballArea * 60);
     if (!blobs.length) continue;
-    const best = blobs.reduce((a, b) => (b.area > a.area ? b : a));
+    // strongest brightening wins: the ball, not a patch of noise or a shiny shaft
+    const mass = (b: (typeof blobs)[number]) => b.pixels!.reduce((s, i) => s + sm[i], 0);
+    const best = blobs.reduce((a, b) => (mass(b) > mass(a) ? b : a));
     const along = inCone(best.cx - addr.x, best.cy - addr.y);
     if (along === null) continue;
-    hits.push({ frame: k, t: f.t, x: best.cx, y: best.cy });
-    lastAlong = along + addr.r * 0.5;
+
+    // Brightening profile along the line from the address through the blob.
+    // A swept disc's profile reaches half its plateau exactly at the centre
+    // positions where the sweep starts and ends.
+    let ax = best.cx - addr.x, ay = best.cy - addr.y;
+    const len = Math.hypot(ax, ay) || 1;
+    ax /= len;
+    ay /= len;
+    const prof = new Map<number, number>();
+    for (const i of best.pixels!) {
+      const s = Math.round((i % w - addr.x) * ax + (((i / w) | 0) - addr.y) * ay);
+      prof.set(s, (prof.get(s) ?? 0) + sm[i]);
+    }
+    const keys = [...prof.keys()].sort((p, q) => p - q);
+    const vals = keys.map((s) => prof.get(s)!);
+    const plateau = [...vals].sort((p, q) => q - p)[Math.floor(vals.length * 0.2)] ?? 0;
+    const firstUp = vals.findIndex((v) => v >= plateau / 2);
+    let lastUp = vals.length - 1;
+    while (lastUp > 0 && vals[lastUp] < plateau / 2) lastUp--;
+    const c1 = keys[Math.max(0, firstUp)], c2 = keys[lastUp];
+    // A streak cut off by the cone near the address began during the exposure
+    // (impact happened mid-frame), so its trailing end isn't a position at the
+    // frame time: fall back to the centroid.
+    const detached = c1 > r * 1.2 + half + 2;
+    let pos: number;
+    if (!detached) pos = len;
+    else if (c2 - c1 >= 2 * r) pos = c1;
+    else pos = c1 + 0.87 * r * Math.min(1, Math.max(0, (2 * r - (c2 - c1)) / (0.26 * r))); // short blur: nearly a sharp ball
+    hits.push({ frame: k, t: f.t, x: addr.x + ax * pos, y: addr.y + ay * pos, detached });
+    lastAlong = along + r * 0.5;
   }
-  return hits;
+  const clean = hits.filter((h) => h.detached);
+  return clean.length ? clean : hits;
 }
 
 const dot = (a: Pt, x: number, y: number) => a.x * x + a.y * y;
 
-export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr: BallFix, g: RoiGeometry, fps: number): { m: FaceOnMeasurement; debug: ShotDebug } | null {
-  if (k0 < 1) return null;
+export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr: BallFix, g: RoiGeometry, fps: number): { m: FaceOnMeasurement; debug: ShotDebug } | { miss: Miss } {
+  if (k0 < 1) return { miss: "too-early" };
   const r = addr.r;
   const toUV = (dx: number, dy: number) => ({ u: dot(g.dir, dx, dy), v: dot(g.up, dx, dy) });
   const cone = (dx: number, dy: number) => {
@@ -165,7 +278,7 @@ export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr:
     return ang > -15 && ang < 70 ? u : null;
   };
   const hits = trackBallOut(frames, k0, k1, addr, cone);
-  if (!hits.length) return null;
+  if (!hits.length) return { miss: "no-ball" };
 
   // --- club head: leading edge of motion in a band at ball height, behind the ball ---
   const club: { t: number; lead: number; frame: number; x: number; y: number }[] = [];
@@ -242,7 +355,7 @@ export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr:
     vv = pts[0].v / dt;
   }
   const speed = (Math.hypot(vu, vv) * g.mmPerPx) / 1000;
-  if (!(speed > 4 && speed < 100)) return null;
+  if (!(speed > 4 && speed < 100)) return { miss: "bad-speed" };
 
   const first = Math.max(0, k0 - 4);
   const debug: ShotDebug = {
@@ -269,8 +382,8 @@ export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr:
   };
 }
 
-export function analyseDtl(frames: GrayFrame[], k0: number, k1: number, addr: BallFix, g: RoiGeometry, c: Calibration, fps: number): { m: DtlMeasurement; debug: ShotDebug } | null {
-  if (k0 < 2) return null;
+export function analyseDtl(frames: GrayFrame[], k0: number, k1: number, addr: BallFix, g: RoiGeometry, c: Calibration, fps: number): { m: DtlMeasurement; debug: ShotDebug } | { miss: Miss } {
+  if (k0 < 2) return { miss: "too-early" };
   const r = addr.r;
   // signed distance right of the target line (through the ball, along g.dir)
   const off = (dx: number, dy: number) => g.dir.x * dy - g.dir.y * dx;
@@ -280,7 +393,7 @@ export function analyseDtl(frames: GrayFrame[], k0: number, k1: number, addr: Ba
     return Math.abs(off(dx, dy)) < along * Math.tan((35 * Math.PI) / 180) + 2 * r ? along : null;
   };
   const hits = trackBallOut(frames, k0, k1, addr, cone);
-  if (!hits.length) return null;
+  if (!hits.length) return { miss: "no-ball" };
 
   const tImpact = (frames[k0].t + frames[k1].t) / 2;
   const motionThr = Math.max(18, 0.3 * (addr.ballB - addr.bgB));

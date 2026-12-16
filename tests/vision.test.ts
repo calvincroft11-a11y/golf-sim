@@ -83,6 +83,58 @@ describe("face-on detector on synthetic video", () => {
   });
 });
 
+describe("real-world camera conditions", () => {
+  const r = 6;
+  const pxPerM = 1000 / (BALL_DIAMETER_MM / (2 * r));
+  const scene = (ballMps: number, exposure: number, w = 1000): SceneOpts => ({
+    w,
+    h: 260,
+    fps: 60,
+    ball: { x: 380, y: 220, r },
+    ballVel: { x: ballMps * pxPerM * Math.cos(15 * DEG), y: -ballMps * pxPerM * Math.sin(15 * DEG) },
+    clubVel: { x: 36 * pxPerM, y: 0 },
+    clubSize: { w: 16, h: 12 },
+    impactFrame: 40.35,
+    frames: 52,
+    exposure,
+    noise: 5,
+  });
+
+  for (const exposure of [1 / 120, 1 / 60]) {
+    it(`tracks a ball smeared by a 1/${1 / exposure} s indoor shutter`, () => {
+      const o = scene(50, exposure);
+      const frames = renderScene(o);
+      const shots = run(calibFor("faceon", o, frames[0], { x: 900, y: 220 }), frames);
+      expect(shots).toHaveLength(1);
+      const m = shots[0] as FaceOnMeasurement;
+      expect(Math.abs(m.ballSpeedPlanar - 50) / 50).toBeLessThan(0.06);
+      expect(Math.abs(m.launchDeg - 15)).toBeLessThan(2);
+    });
+  }
+
+  it("still finds the ball after auto-exposure darkens the picture", () => {
+    const o = scene(50, 1 / 500);
+    const frames = renderScene(o);
+    const cal = calibFor("faceon", o, frames[0], { x: 900, y: 220 });
+    for (const f of frames) for (let i = 0; i < f.data.length; i++) f.data[i] = Math.round(f.data[i] * 0.55);
+    const shots = run(cal, frames);
+    expect(shots).toHaveLength(1);
+    expect(Math.abs((shots[0] as FaceOnMeasurement).ballSpeedPlanar - 50) / 50).toBeLessThan(0.06);
+  });
+
+  it("says the camera is too close when the ball leaves the picture between frames", () => {
+    const o = scene(70, 1 / 500, 470); // ~0.6 m of flight in view
+    const frames = renderScene(o);
+    const cal = calibFor("faceon", o, frames[0], { x: 460, y: 220 });
+    const why: string[] = [];
+    const det = new ShotDetector(cal, () => {}, (w) => why.push(w));
+    for (const f of frames) det.push(f);
+    expect(why).toHaveLength(1);
+    expect(why[0]).toMatch(/Move the camera back/);
+    expect(det.lastDebug?.frames.length).toBeGreaterThan(0);
+  });
+});
+
 describe("down-the-line detector on synthetic video", () => {
   it("sees a ball starting right of the target line as right", () => {
     // Camera behind the ball: the ball goes up the image toward the target and drifts right.

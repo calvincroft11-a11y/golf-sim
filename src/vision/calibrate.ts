@@ -44,9 +44,10 @@ export function buildCalibration(role: CameraRole, videoW: number, videoH: numbe
   x1 = Math.min(videoW, Math.ceil(x1));
   y1 = Math.min(videoH, Math.ceil(y1));
   const w = x1 - x0, h = y1 - y0;
-  // Downscale big ROIs for speed, but keep the ball at least ~4 px across.
+  // Downscale big ROIs for speed, but keep the ball at least ~7 px across:
+  // smaller than that and sensor noise swamps it.
   let scale = Math.max(1, Math.ceil(w / MAX_ROI_W));
-  while (scale > 1 && ball.r / scale < 2) scale--;
+  while (scale > 1 && ball.r / scale < 3.5) scale--;
   return { role, videoW, videoH, ball, target, roi: { x: x0, y: y0, w, h }, scale, mmPerPx, fpx, z0 };
 }
 

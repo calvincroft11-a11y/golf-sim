@@ -5,7 +5,7 @@
  */
 import { findBallAt } from "./vision/ball";
 import { buildCalibration, type Calibration } from "./vision/calibrate";
-import { ShotDetector, type ShotDebug } from "./vision/detector";
+import { flightInView, ShotDetector, type ShotDebug } from "./vision/detector";
 import { analyseTempo, MotionMeter } from "./vision/tempo";
 import { rgbaToGray, type GrayFrame, type Pt } from "./vision/gray";
 import type { CameraRole, Measurement } from "./types";
@@ -41,10 +41,14 @@ export class CameraController {
   detector: ShotDetector | null = null;
   hfov = Number(localStorage.getItem("golfsim.hfov") || 66);
   onMeasurement: (m: Measurement, d: ShotDebug) => void = () => {};
+  /** The ball left its spot but no shot could be measured; `d` holds the frames around it. */
+  onMiss: (why: string, d: ShotDebug) => void = () => {};
   onStatus: (s: CamStatus) => void = () => {};
   private state: CamState = "off";
   private pendingBall: ReturnType<typeof findBallAt> = null;
   private message = "";
+  /** Placement problem spotted at calibration, shown until recalibrated. */
+  private setupWarning = "";
   private roiCanvas = document.createElement("canvas");
   private roiCtx = this.roiCanvas.getContext("2d", { willReadFrequently: true })!;
   // whole-picture thumbnail for swing tempo
@@ -70,6 +74,7 @@ export class CameraController {
 
   get status(): CamStatus {
     let message = this.message || STATE_TEXT[this.state];
+    if (this.setupWarning && (this.state === "searching" || this.state === "ready" || this.state === "cooldown")) message = `${message} ⚠️ ${this.setupWarning}`;
     if (this.state === "tap-target")
       message = this.role === "faceon" ? "Now tap a point toward the target, level with the ball" : "Now tap a far point on the target line (e.g. your aim spot on the net)";
     return {
@@ -161,6 +166,7 @@ export class CameraController {
 
   private applyCalibration(c: Calibration) {
     this.calib = c;
+    this.setupWarning = placementWarning(c);
     localStorage.setItem(this.calibKey, JSON.stringify(c));
     this.roiCanvas.width = Math.ceil(c.roi.w / c.scale);
     this.roiCanvas.height = Math.ceil(c.roi.h / c.scale);
@@ -171,7 +177,10 @@ export class CameraController {
         this.flash = { until: performance.now() + 2500, marks: d.marks.filter((k) => k.kind !== "address").map((k) => this.roiToVideo(k)) };
         this.onMeasurement(m, d);
       },
-      (why) => this.setState("searching", why),
+      (why, d) => {
+        this.setState("searching", why);
+        this.onMiss(why, d);
+      },
     );
     this.setState("searching");
   }
@@ -325,6 +334,16 @@ export class CameraController {
       ctx.fillText(text, W / 2, 33, W - 30);
     }
   }
+}
+
+/** Warn when the camera is placed so that shots can't be tracked well. */
+export function placementWarning(c: Calibration): string {
+  const ft = (m: number) => (m / 0.3048).toFixed(1);
+  const ahead = flightInView(c);
+  if (ahead !== null && ahead < 1.5)
+    return `Only ${ft(ahead)} ft of ball flight is in the picture (camera about ${ft(c.z0)} ft away). A fast shot can leave it between two frames: move the camera back to 8–10 ft, or put the ball nearer the edge of the picture away from the target.`;
+  if (c.z0 < 1.5) return `The camera is only about ${ft(c.z0)} ft from the ball. ${c.role === "faceon" ? "8–10" : "7–10"} ft works best.`;
+  return "";
 }
 
 export async function listCameras(): Promise<MediaDeviceInfo[]> {
