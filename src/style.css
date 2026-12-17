@@ -175,3 +175,4 @@ body.phone .cam { aspect-ratio: auto; flex: 1; min-height: 50vh; border-radius: 
 .phone-bar .row { display: flex; gap: 8px; align-items: center; }
 .phone-bar button { padding: 10px 16px; }
 .status { padding: 6px 14px; font-size: 12px; }
+.strip-title { flex: 0 0 150px; align-self: center; color: var(--muted); font-size: 12px; line-height: 1.35; }

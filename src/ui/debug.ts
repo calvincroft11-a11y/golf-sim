@@ -1,11 +1,17 @@
 import type { ShotDebug } from "../vision/detector";
 
 /** Film strip of the frames around impact with what the detector found. */
-export function renderDebug(el: HTMLElement, d: ShotDebug | null) {
+export function renderDebug(el: HTMLElement, d: ShotDebug | null, title = "") {
   el.innerHTML = "";
   if (!d) {
-    el.innerHTML = `<div class="empty">Frames around impact from the laptop camera appear here after a shot.</div>`;
+    el.innerHTML = `<div class="empty">Frames around impact appear here after a shot, from whichever camera saw it last.</div>`;
     return;
+  }
+  if (title) {
+    const t = document.createElement("div");
+    t.className = "strip-title";
+    t.textContent = title;
+    el.append(t);
   }
   d.frames.forEach((f, i) => {
     const wrap = document.createElement("figure");

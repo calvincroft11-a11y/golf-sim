@@ -3,6 +3,7 @@ import "../style.css";
 import { CameraController, listCameras, type CamStatus } from "../camera";
 import { Signaling, newCode } from "../net";
 import { CLUBS } from "../physics/clubs";
+import { DebugAssembler, type DebugHeader } from "../debugwire";
 import { combineShot } from "../physics/combine";
 import { PreviewReceiver } from "../rtc";
 import { fakeMeasurements } from "../testshot";
@@ -99,14 +100,16 @@ cam.onStatus = (s) => {
   laptopStatus = s;
   renderCamStatus($("#laptop-status"), s, settings.laptopRole === "off");
 };
+const camName = (r: CameraRole) => (r === "faceon" ? "face-on" : "down-the-line");
 cam.onMeasurement = (m, d) => {
-  renderDebug($("#debug"), d);
+  renderDebug($("#debug"), d, `Laptop (${camName(m.role)}) — shot measured`);
   addMeasurement(m);
 };
 // keep the frames of a shot that couldn't be tracked, so you can see why
 cam.onMiss = (why, d) => {
-  renderDebug($("#debug"), d);
-  toast(why, "warn");
+  renderDebug($("#debug"), d, `Laptop (${camName(cam.role)}) — missed: ${why}`);
+  if (cam.role === "faceon") faceOnMissed(why);
+  else toast(why, "warn");
 };
 
 async function refreshCameraList() {
@@ -213,6 +216,16 @@ sig.on("status", (m) => {
   renderCamStatus($("#phone-status"), phoneStatus);
 });
 sig.on("measurement", (m) => addMeasurement(m.m as Measurement));
+sig.on("miss", (m) => {
+  if (m.role === "faceon") faceOnMissed(String(m.why));
+  else toast(`Phone (down-the-line): ${m.why}`, "warn");
+});
+// the phone's frames around impact, for the Impact frames tab
+const phoneDebug = new DebugAssembler((d, h: DebugHeader) =>
+  renderDebug($("#debug"), d, `Phone (${camName(h.role)}) — ${h.why ? `missed: ${h.why}` : "shot measured"}`),
+);
+sig.on("debug", (m) => phoneDebug.header(m as unknown as DebugHeader));
+sig.on("debug-frame", (m) => void phoneDebug.frame(m));
 sig.on("hello", () => sendConfig());
 
 const phoneVideo = $<HTMLVideoElement>("#phone-video");
@@ -227,6 +240,25 @@ setInterval(() => {
 // --- shot assembly ------------------------------------------------------------
 let pending: { faceon?: FaceOnMeasurement; dtl?: DtlMeasurement } = {};
 let pendingTimer = 0;
+/** Last time the face-on camera saw the ball leave but couldn't measure it. */
+let faceOnMiss: { why: string; at: number } | null = null;
+const MISS_WINDOW_MS = 4000;
+
+function faceOnStatus(): CamStatus | null {
+  if (settings.laptopRole === "faceon") return cam.stream ? laptopStatus : null;
+  return phoneStatus && performance.now() - phoneStatus.at < 5000 ? phoneStatus : null;
+}
+
+function faceOnMissed(why: string) {
+  faceOnMiss = { why, at: performance.now() };
+  // the down-the-line half is already waiting: no point holding it any longer
+  if (pending.dtl && !pending.faceon) finalize();
+  else if (!pending.faceon) {
+    // wait a moment for the down-the-line half; finalize() reports the miss either way
+    clearTimeout(pendingTimer);
+    pendingTimer = window.setTimeout(finalize, dtlActive() ? 1500 : 0);
+  }
+}
 
 function dtlActive(): boolean {
   const laptopDtl = settings.laptopRole === "dtl" && laptopStatus.calibrated;
@@ -238,8 +270,12 @@ function addMeasurement(m: Measurement) {
   if (m.role === "faceon") pending.faceon = m;
   else pending.dtl = m;
   clearTimeout(pendingTimer);
+  const recentMiss = !!faceOnMiss && performance.now() - faceOnMiss.at < 1500;
   if (pending.faceon && (pending.dtl || !dtlActive())) finalize();
-  else pendingTimer = window.setTimeout(finalize, pending.faceon ? 1200 : 1500);
+  else if (!pending.faceon && recentMiss) finalize();
+  // The phone analyses its own frames and sends the result over the internet,
+  // so give the face-on half plenty of time to turn up.
+  else pendingTimer = window.setTimeout(finalize, pending.faceon ? 1200 : 3000);
 }
 
 function finalize() {
@@ -247,12 +283,28 @@ function finalize() {
   const { faceon, dtl } = pending;
   pending = {};
   if (!faceon) {
-    toast("The down-the-line camera saw a shot but the face-on camera missed it, so there's no ball speed.", "warn");
+    if (dtl || faceOnMiss) toast(whyNoFaceOn(), "warn");
     return;
   }
   const shot = combineShot(faceon, dtl ?? null, settings);
   showShot(shot);
   saveShot(shot);
+}
+
+/** The down-the-line camera fired but no face-on measurement came: say why, as precisely as we can. */
+function whyNoFaceOn(): string {
+  const miss = faceOnMiss && performance.now() - faceOnMiss.at < MISS_WINDOW_MS ? faceOnMiss.why : null;
+  faceOnMiss = null;
+  const fo = faceOnStatus();
+  const where = settings.laptopRole === "faceon" ? "laptop" : "phone";
+  if (miss) return `No ball speed: the face-on camera (${where}) saw the ball leave but couldn't measure it. ${miss} The Impact frames tab shows what it saw.`;
+  if (!fo) return `No ball speed: the face-on camera (${where}) isn't connected or running.`;
+  if (!fo.calibrated) return `No ball speed: the face-on camera (${where}) isn't calibrated yet.`;
+  if (fo.state === "ready")
+    return "The down-the-line camera thought it saw a shot, but the face-on camera still sees the ball sitting at address, so it was ignored. Usually that's the club or your feet hiding the ball from the down-the-line camera at address. If you did hit it, the face-on camera has locked onto something else: recalibrate it.";
+  if (fo.state === "searching")
+    return `No ball speed: the face-on camera (${where}) wasn't ready — it hadn't locked onto the ball at address. Wait until it shows "ready" before you swing.${fo.message && !/^Looking for/.test(fo.message) ? ` It says: ${fo.message}` : ""}`;
+  return `No ball speed: the face-on camera (${where}) didn't report the shot (it was "${fo.state}").`;
 }
 
 // --- shots & history ----------------------------------------------------------

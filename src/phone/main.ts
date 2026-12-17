@@ -1,5 +1,6 @@
 import "../style.css";
 import { CameraController } from "../camera";
+import { encodeDebug } from "../debugwire";
 import { Signaling } from "../net";
 import { PreviewSender } from "../rtc";
 import type { CameraRole } from "../types";
@@ -25,10 +26,23 @@ cam.onStatus = (s) => {
   $("#cam-state").className = `pill ${s.state === "ready" ? "ok" : s.state === "cooldown" ? "hit" : "wait"}`;
   sig?.send({ type: "status", status: s });
 };
-cam.onMeasurement = (m) => {
+cam.onMeasurement = (m, d) => {
   sig?.send({ type: "measurement", m });
   navigator.vibrate?.(60);
+  sendDebug(() => encodeDebug(d, role, null));
 };
+// Tell the hub straight away when the ball left but couldn't be measured, so
+// it can say why instead of waiting for a shot that isn't coming.
+cam.onMiss = (why, d) => {
+  sig?.send({ type: "miss", role, why });
+  sendDebug(() => encodeDebug(d, role, why));
+};
+// the frames go after the measurement, off the hot path
+function sendDebug(make: () => { type: string }[]) {
+  setTimeout(() => {
+    for (const m of make()) sig?.send(m);
+  }, 50);
+}
 
 function setRole(r: CameraRole) {
   role = r;
