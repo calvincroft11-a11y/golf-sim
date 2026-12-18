@@ -88,18 +88,44 @@ export class CameraController {
     };
   }
 
+  /** Called when the camera stops on its own (unplugged, taken by another app, Mac asleep). */
+  onEnded: () => void = () => {};
+  /** The camera actually in use, which may not be the one asked for. */
+  get deviceId(): string {
+    return this.stream?.getVideoTracks()[0]?.getSettings().deviceId ?? "";
+  }
+
   async start(deviceId?: string) {
     this.stop();
     this.setState("starting");
-    const video: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
-    if (deviceId) video.deviceId = { exact: deviceId };
-    else if (this.facingMode) video.facingMode = { ideal: this.facingMode };
+    const ask = (id?: string) => {
+      const video: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
+      if (id) video.deviceId = { exact: id };
+      else if (this.facingMode) video.facingMode = { ideal: this.facingMode };
+      return navigator.mediaDevices.getUserMedia({ video, audio: false });
+    };
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      try {
+        this.stream = await ask(deviceId);
+      } catch (e) {
+        // The saved camera isn't there any more (e.g. an iPhone Continuity
+        // Camera that's now busy as the phone camera): use the default one.
+        const name = (e as Error).name;
+        if (!deviceId || (name !== "OverconstrainedError" && name !== "NotFoundError" && name !== "NotReadableError")) throw e;
+        this.stream = await ask();
+      }
     } catch (e) {
-      this.setState("off", `Camera error: ${(e as Error).message}`);
+      this.setState("off", `Camera error: ${cameraErrorText(e as Error)}`);
       throw e;
     }
+    const track = this.stream.getVideoTracks()[0];
+    const stream = this.stream;
+    track?.addEventListener("ended", () => {
+      if (this.stream !== stream) return; // we stopped it ourselves
+      this.stop();
+      this.setState("off", "The camera stopped (unplugged, asleep, or another app took it). Press Start / stop to turn it back on.");
+      this.onEnded();
+    });
     this.video.srcObject = this.stream;
     await this.video.play().catch(() => {});
     await new Promise<void>((res) => (this.video.videoWidth ? res() : this.video.addEventListener("loadedmetadata", () => res(), { once: true })));
@@ -333,6 +359,20 @@ export class CameraController {
       ctx.textAlign = "center";
       ctx.fillText(text, W / 2, 33, W - 30);
     }
+  }
+}
+
+function cameraErrorText(e: Error): string {
+  switch (e.name) {
+    case "NotAllowedError":
+      return "camera access was refused. Allow it in System Settings → Privacy & Security → Camera.";
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "no camera found.";
+    case "NotReadableError":
+      return "the camera is in use by another app (FaceTime, Zoom, Photo Booth…). Close it and press Start / stop.";
+    default:
+      return e.message || e.name || "unknown problem";
   }
 }
 

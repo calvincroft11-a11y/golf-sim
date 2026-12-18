@@ -120,13 +120,25 @@ async function refreshCameraList() {
 }
 async function startLaptopCam() {
   if (settings.laptopRole === "off") return;
+  const wanted = camSel.value || store.get("cameraId", "") || undefined;
   try {
-    await cam.start(camSel.value || store.get("cameraId", "") || undefined);
+    await cam.start(wanted);
     await refreshCameraList();
+    const using = cam.deviceId;
+    if (using) camSel.value = using;
+    if (wanted && using && using !== wanted) {
+      // remember the one that works, so the next launch doesn't trip over it again
+      store.set("cameraId", using);
+      toast("The camera picked last time isn't available, so the laptop is using its default camera.");
+    }
   } catch {
-    toast("Couldn't open the laptop camera. Check browser permissions.", "warn");
+    toast(`Couldn't open the laptop camera: ${cam.status.message.replace(/^Camera error: /, "")}`, "warn");
+    await refreshCameraList().catch(() => {});
   }
 }
+cam.onEnded = () => toast("The laptop camera stopped. Press Start / stop to turn it back on.", "warn");
+// cameras come and go (Continuity Camera, USB webcams): keep the list current
+navigator.mediaDevices?.addEventListener("devicechange", () => void refreshCameraList());
 $("#cam-start").onclick = () => (cam.stream ? cam.stop() : startLaptopCam());
 $("#cam-calibrate").onclick = () => cam.beginCalibration();
 camSel.onchange = () => {
