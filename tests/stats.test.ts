@@ -6,6 +6,7 @@ import { classifyShot, curveOffStartLine } from "../src/physics/shape";
 import { lowPointFromAttack, strikeOffsetMm } from "../src/physics/swing";
 import { toMps } from "../src/physics/units";
 import { fakeMeasurements } from "../src/testshot";
+import { escapeHtml } from "../src/ui/format";
 import type { ShotResult } from "../src/types";
 import { analyseTempo, type MotionSample } from "../src/vision/tempo";
 
@@ -130,5 +131,11 @@ describe("combineShot fills in every stat", () => {
     const s = combineShot(fo, null, { club: "D", hand: "right" });
     expect(s.shape!.source).toBe("assumed");
     expect(s.shape!.label).toBe("Straight");
+  });
+});
+
+describe("escapeHtml", () => {
+  it("neutralises markup and attribute quotes", () => {
+    expect(escapeHtml(`<img src=x onerror="alert(1)">'&`)).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;");
   });
 });

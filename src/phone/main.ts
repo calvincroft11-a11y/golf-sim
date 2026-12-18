@@ -26,15 +26,19 @@ cam.onStatus = (s) => {
   $("#cam-state").className = `pill ${s.state === "ready" ? "ok" : s.state === "cooldown" ? "hit" : "wait"}`;
   sig?.send({ type: "status", status: s });
 };
-cam.onMeasurement = (m, d) => {
-  sig?.send({ type: "measurement", m });
+// Measurements are resent until the hub confirms them, so a Wi-Fi blip at the
+// moment of the shot doesn't lose it. impactAt puts the shot on the server's
+// clock so the hub can match it with the laptop camera's half.
+cam.onMeasurement = (m, d, impactMs) => {
+  m.impactAt = sig?.toServerTime(impactMs) ?? null;
+  sig?.sendReliable({ type: "measurement", m });
   navigator.vibrate?.(60);
   sendDebug(() => encodeDebug(d, role, null));
 };
 // Tell the hub straight away when the ball left but couldn't be measured, so
 // it can say why instead of waiting for a shot that isn't coming.
-cam.onMiss = (why, d) => {
-  sig?.send({ type: "miss", role, why });
+cam.onMiss = (why, d, impactMs) => {
+  sig?.sendReliable({ type: "miss", role, why, impactAt: sig?.toServerTime(impactMs) ?? null });
   sendDebug(() => encodeDebug(d, role, why));
 };
 // the frames go after the measurement, off the hot path

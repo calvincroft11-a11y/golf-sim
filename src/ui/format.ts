@@ -28,3 +28,9 @@ export function pathLabel(path: Metric, hand: ShotResult["hand"]): string {
   const right = path.value > 0;
   return right === (hand === "right") ? "in-to-out" : "out-to-in";
 }
+
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+/** Make text safe to put in innerHTML, including inside quoted attributes. */
+export function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+}

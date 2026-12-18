@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "deploy": "cf deploy",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker && tsc --noEmit -p tests/tsconfig.api.json",
     "app": "electron .",
     "app:dev": "GOLF_SIM_URL=http://localhost:5173 electron .",
     "app:build": "electron-builder --mac --dir",

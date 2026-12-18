@@ -11,5 +11,7 @@
     "isolatedModules": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "tests", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "vite.config.ts", "vitest.config.ts"],
+  // runs the Worker, so it needs Workers types: checked by tests/tsconfig.api.json
+  "exclude": ["tests/api.test.ts"]
 }

@@ -1,16 +1,19 @@
 import QRCode from "qrcode";
 import "../style.css";
 import { CameraController, listCameras, type CamStatus } from "../camera";
-import { Signaling, newCode } from "../net";
+import { Signaling, newCode, newToken } from "../net";
+import { newId } from "../reliable";
 import { CLUBS } from "../physics/clubs";
 import { DebugAssembler, type DebugHeader } from "../debugwire";
 import { combineShot } from "../physics/combine";
+import { ShotAssembler } from "./assembler";
 import { PreviewReceiver } from "../rtc";
 import { fakeMeasurements } from "../testshot";
 import type { CameraRole, DtlMeasurement, FaceOnMeasurement, Hand, Measurement, ShotResult } from "../types";
 import { renderDebug } from "../ui/debug";
 import type { FlightView, View } from "../ui/flight3d";
 import { renderHistory } from "../ui/history";
+import { escapeHtml } from "../ui/format";
 import { renderStats } from "../ui/stats";
 
 declare const __LAN_HOST__: string;
@@ -28,6 +31,15 @@ if (!code) {
   code = newCode();
   store.set("code", code);
 }
+// Secret that proves this hub owns the code's shot history. Unlike the code,
+// it never leaves this device except to the shot API.
+let token = store.get("token", "");
+if (!token) {
+  token = newToken();
+  store.set("token", token);
+}
+const api = (path: string, init: RequestInit = {}) =>
+  fetch(path, { ...init, headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}` } });
 const settings = {
   club: store.get("club", "7i"),
   hand: store.get("hand", "right") as Hand,
@@ -101,21 +113,22 @@ cam.onStatus = (s) => {
   renderCamStatus($("#laptop-status"), s, settings.laptopRole === "off");
 };
 const camName = (r: CameraRole) => (r === "faceon" ? "face-on" : "down-the-line");
-cam.onMeasurement = (m, d) => {
+cam.onMeasurement = (m, d, impactMs) => {
   renderDebug($("#debug"), d, `Laptop (${camName(m.role)}) — shot measured`);
-  addMeasurement(m);
+  m.impactAt = sig.toServerTime(impactMs);
+  assembler.add(m);
 };
 // keep the frames of a shot that couldn't be tracked, so you can see why
-cam.onMiss = (why, d) => {
+cam.onMiss = (why, d, impactMs) => {
   renderDebug($("#debug"), d, `Laptop (${camName(cam.role)}) — missed: ${why}`);
-  if (cam.role === "faceon") faceOnMissed(why);
+  if (cam.role === "faceon") assembler.faceOnMissed(why, sig.toServerTime(impactMs));
   else toast(why, "warn");
 };
 
 async function refreshCameraList() {
   const cams = await listCameras();
   const cur = camSel.value || store.get("cameraId", "");
-  camSel.innerHTML = cams.map((c, i) => `<option value="${c.deviceId}">${c.label || `Camera ${i + 1}`}</option>`).join("");
+  camSel.innerHTML = cams.map((c, i) => `<option value="${escapeHtml(c.deviceId)}">${escapeHtml(c.label || `Camera ${i + 1}`)}</option>`).join("");
   if (cams.some((c) => c.deviceId === cur)) camSel.value = cur;
 }
 async function startLaptopCam() {
@@ -166,8 +179,11 @@ function renderCamStatus(el: HTMLElement, s: CamStatus | null, off = false) {
     el.innerHTML = `<span class="pill">not connected</span>`;
     return;
   }
+  // The phone's status comes over the network from whoever holds the pairing code: never trust it as HTML.
   const cls = s.state === "ready" ? "ok" : s.state === "off" ? "" : s.state === "cooldown" ? "hit" : "wait";
-  el.innerHTML = `<span class="pill ${cls}">${s.state}</span> <span class="muted">${s.role === "faceon" ? "face-on" : "down-the-line"} · ${s.fps ? `${s.fps.toFixed(0)} fps` : "–"}${s.width ? ` · ${s.width}×${s.height}` : ""}</span><div class="cam-msg">${s.message}</div>`;
+  const fps = Number(s.fps) > 0 ? `${Number(s.fps).toFixed(0)} fps` : "–";
+  const size = Number(s.width) > 0 ? ` · ${Number(s.width)}×${Number(s.height)}` : "";
+  el.innerHTML = `<span class="pill ${cls}">${escapeHtml(String(s.state))}</span> <span class="muted">${s.role === "faceon" ? "face-on" : "down-the-line"} · ${fps}${size}</span><div class="cam-msg">${escapeHtml(String(s.message ?? ""))}</div>`;
 }
 
 function updateRoleLabels() {
@@ -227,9 +243,9 @@ sig.on("status", (m) => {
   if (!phoneConnected) setPhoneConnected(true);
   renderCamStatus($("#phone-status"), phoneStatus);
 });
-sig.on("measurement", (m) => addMeasurement(m.m as Measurement));
+sig.on("measurement", (m) => assembler.add(m.m as Measurement));
 sig.on("miss", (m) => {
-  if (m.role === "faceon") faceOnMissed(String(m.why));
+  if (m.role === "faceon") assembler.faceOnMissed(String(m.why), typeof m.impactAt === "number" ? m.impactAt : null);
   else toast(`Phone (down-the-line): ${m.why}`, "warn");
 });
 // the phone's frames around impact, for the Impact frames tab
@@ -250,26 +266,9 @@ setInterval(() => {
 }, 1000);
 
 // --- shot assembly ------------------------------------------------------------
-let pending: { faceon?: FaceOnMeasurement; dtl?: DtlMeasurement } = {};
-let pendingTimer = 0;
-/** Last time the face-on camera saw the ball leave but couldn't measure it. */
-let faceOnMiss: { why: string; at: number } | null = null;
-const MISS_WINDOW_MS = 4000;
-
 function faceOnStatus(): CamStatus | null {
   if (settings.laptopRole === "faceon") return cam.stream ? laptopStatus : null;
   return phoneStatus && performance.now() - phoneStatus.at < 5000 ? phoneStatus : null;
-}
-
-function faceOnMissed(why: string) {
-  faceOnMiss = { why, at: performance.now() };
-  // the down-the-line half is already waiting: no point holding it any longer
-  if (pending.dtl && !pending.faceon) finalize();
-  else if (!pending.faceon) {
-    // wait a moment for the down-the-line half; finalize() reports the miss either way
-    clearTimeout(pendingTimer);
-    pendingTimer = window.setTimeout(finalize, dtlActive() ? 1500 : 0);
-  }
 }
 
 function dtlActive(): boolean {
@@ -278,35 +277,21 @@ function dtlActive(): boolean {
   return laptopDtl || phoneDtl;
 }
 
-function addMeasurement(m: Measurement) {
-  if (m.role === "faceon") pending.faceon = m;
-  else pending.dtl = m;
-  clearTimeout(pendingTimer);
-  const recentMiss = !!faceOnMiss && performance.now() - faceOnMiss.at < 1500;
-  if (pending.faceon && (pending.dtl || !dtlActive())) finalize();
-  else if (!pending.faceon && recentMiss) finalize();
-  // The phone analyses its own frames and sends the result over the internet,
-  // so give the face-on half plenty of time to turn up.
-  else pendingTimer = window.setTimeout(finalize, pending.faceon ? 1200 : 3000);
-}
-
-function finalize() {
-  clearTimeout(pendingTimer);
-  const { faceon, dtl } = pending;
-  pending = {};
-  if (!faceon) {
-    if (dtl || faceOnMiss) toast(whyNoFaceOn(), "warn");
-    return;
-  }
-  const shot = combineShot(faceon, dtl ?? null, settings);
-  showShot(shot);
-  saveShot(shot);
-}
+const assembler = new ShotAssembler({
+  now: () => performance.now(),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (id) => clearTimeout(id as number),
+  dtlActive,
+  onShot: (fo, dtl) => {
+    const shot = combineShot(fo, dtl, settings);
+    showShot(shot);
+    saveShot(shot);
+  },
+  onNoFaceOn: (miss) => toast(whyNoFaceOn(miss), "warn"),
+});
 
 /** The down-the-line camera fired but no face-on measurement came: say why, as precisely as we can. */
-function whyNoFaceOn(): string {
-  const miss = faceOnMiss && performance.now() - faceOnMiss.at < MISS_WINDOW_MS ? faceOnMiss.why : null;
-  faceOnMiss = null;
+function whyNoFaceOn(miss: string | null): string {
   const fo = faceOnStatus();
   const where = settings.laptopRole === "faceon" ? "laptop" : "phone";
   if (miss) return `No ball speed: the face-on camera (${where}) saw the ball leave but couldn't measure it. ${miss} The Impact frames tab shows what it saw.`;
@@ -331,18 +316,68 @@ function showShot(s: ShotResult) {
   view.play(s.trajectory, s.landIndex, s.flightTime);
 }
 
-async function saveShot(s: ShotResult) {
+// Shots not yet confirmed saved, kept in this browser so they survive a
+// reload or an outage and are retried until the server has them.
+const unsavedKey = `unsaved.${code}`;
+let unsaved: ShotResult[] = (() => {
+  try {
+    return JSON.parse(store.get(unsavedKey, "[]")) as ShotResult[];
+  } catch {
+    return [];
+  }
+})();
+const persistUnsaved = () => {
+  try {
+    store.set(unsavedKey, JSON.stringify(unsaved));
+  } catch {
+    /* storage full: they're still retried while this tab is open */
+  }
+};
+let flushing = false;
+
+function updateSaveNote() {
+  $("#history-note").textContent = unsaved.length
+    ? `${unsaved.length} shot${unsaved.length > 1 ? "s" : ""} not saved to the database yet — kept in this browser and retried automatically.`
+    : "";
+}
+
+async function flushUnsaved() {
+  if (flushing) return;
+  flushing = true;
+  try {
+    while (unsaved.length) {
+      const s = unsaved[0];
+      const r = await api("/api/shots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: code, shot: s }) });
+      if (!r.ok) break;
+      const id = ((await r.json()) as { id: number }).id;
+      unsaved = unsaved.filter((x) => x.uid !== s.uid);
+      persistUnsaved();
+      const live = shots.find((x) => x.uid === s.uid);
+      if (live) live.id = id;
+      // deleted while it was being saved: delete it on the server too
+      else await api(`/api/shots/${id}?session=${code}`, { method: "DELETE" }).catch(() => {});
+    }
+  } catch {
+    /* offline: try again later */
+  } finally {
+    flushing = false;
+    updateSaveNote();
+  }
+}
+
+function saveShot(s: ShotResult) {
+  s.uid ??= newId();
   shots.unshift(s);
   renderStats(statsEl, s, shots); // dispersion now includes this shot
   drawHistory();
-  try {
-    const r = await fetch("/api/shots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: code, shot: s }) });
-    if (r.ok) s.id = ((await r.json()) as { id: number }).id;
-    else throw new Error(String(r.status));
-  } catch {
-    $("#history-note").textContent = "Couldn't save to the database — shots are only kept in this tab.";
-  }
+  unsaved.push(s);
+  if (unsaved.length > 200) unsaved = unsaved.slice(-200);
+  persistUnsaved();
+  void flushUnsaved();
 }
+window.addEventListener("online", () => void flushUnsaved());
+sig.on("connection", (m) => m.up && void flushUnsaved());
+setInterval(() => unsaved.length && void flushUnsaved(), 30_000);
 
 function drawHistory() {
   renderHistory(
@@ -352,27 +387,39 @@ function drawHistory() {
     async (s) => {
       shots = shots.filter((x) => x !== s);
       drawHistory();
-      if (s.id) await fetch(`/api/shots/${s.id}`, { method: "DELETE" }).catch(() => {});
+      if (s.uid && unsaved.some((x) => x.uid === s.uid)) {
+        unsaved = unsaved.filter((x) => x.uid !== s.uid);
+        persistUnsaved();
+        updateSaveNote();
+      }
+      if (s.id) await api(`/api/shots/${s.id}?session=${code}`, { method: "DELETE" }).catch(() => {});
     },
   );
 }
 
 async function loadHistory() {
   try {
-    const r = await fetch(`/api/shots?session=${code}&limit=100`);
+    const r = await api(`/api/shots?session=${code}&limit=100`);
     if (r.ok) shots = (await r.json()) as ShotResult[];
   } catch {
     /* offline */
   }
+  // add shots still waiting to be saved, unless the server already has them
+  const have = new Set(shots.map((s) => s.uid).filter(Boolean));
+  // the server's times are SQLite UTC ("2026-12-18 09:30:00"), local ones ISO
+  const when = (t: string) => Date.parse(/^\d{4}-\d\d-\d\d \d/.test(t) ? `${t.replace(" ", "T")}Z` : t) || 0;
+  shots = [...unsaved.filter((s) => !have.has(s.uid)), ...shots].sort((a, b) => when(b.at) - when(a.at));
   drawHistory();
   if (shots[0]) renderStats(statsEl, shots[0], shots);
+  updateSaveNote();
+  void flushUnsaved();
 }
 loadHistory();
 
 $("#test-shot").onclick = () => {
   const { fo, dtl } = fakeMeasurements(settings.club, settings.hand);
-  addMeasurement(dtl);
-  addMeasurement(fo);
+  assembler.add(dtl);
+  assembler.add(fo);
 };
 $("#clear-lines").onclick = () => view?.clearHistory();
 

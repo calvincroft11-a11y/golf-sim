@@ -9,6 +9,7 @@ import { flightInView, ShotDetector, type ShotDebug } from "./vision/detector";
 import { analyseTempo, MotionMeter } from "./vision/tempo";
 import { rgbaToGray, type GrayFrame, type Pt } from "./vision/gray";
 import type { CameraRole, Measurement } from "./types";
+import { nowMs } from "./reliable";
 
 export type CamState = "off" | "starting" | "uncalibrated" | "tap-ball" | "tap-target" | "searching" | "ready" | "cooldown";
 
@@ -40,9 +41,10 @@ export class CameraController {
   calib: Calibration | null = null;
   detector: ShotDetector | null = null;
   hfov = Number(localStorage.getItem("golfsim.hfov") || 66);
-  onMeasurement: (m: Measurement, d: ShotDebug) => void = () => {};
+  /** `impactMs`: when the club hit the ball, on this device's clock (ms since the epoch). */
+  onMeasurement: (m: Measurement, d: ShotDebug, impactMs: number) => void = () => {};
   /** The ball left its spot but no shot could be measured; `d` holds the frames around it. */
-  onMiss: (why: string, d: ShotDebug) => void = () => {};
+  onMiss: (why: string, d: ShotDebug, impactMs: number) => void = () => {};
   onStatus: (s: CamStatus) => void = () => {};
   private state: CamState = "off";
   private pendingBall: ReturnType<typeof findBallAt> = null;
@@ -58,6 +60,10 @@ export class CameraController {
   private flash: { until: number; marks: Pt[] } | null = null;
   private statusTimer = 0;
   private stopLoop = () => {};
+  /** Time of the frame being analysed, on the frames' clock (s). */
+  private frameT = 0;
+  /** Whether frame times are performance.now() seconds (so they convert straight to wall time). */
+  private framePerfClock = true;
 
   constructor(private host: HTMLElement, public role: CameraRole, private storageKey: string, private facingMode?: "environment" | "user") {
     host.classList.add("cam");
@@ -201,14 +207,21 @@ export class CameraController {
       (m, d) => {
         m.tempo = analyseTempo(this.motion.samples, d.tImpact);
         this.flash = { until: performance.now() + 2500, marks: d.marks.filter((k) => k.kind !== "address").map((k) => this.roiToVideo(k)) };
-        this.onMeasurement(m, d);
+        this.onMeasurement(m, d, this.impactMs(d.tImpact));
       },
       (why, d) => {
         this.setState("searching", why);
-        this.onMiss(why, d);
+        this.onMiss(why, d, this.impactMs(d.tImpact));
       },
     );
     this.setState("searching");
+  }
+
+  /** A frame-clock time as ms since the epoch on this device. */
+  private impactMs(tImpact: number): number {
+    if (this.framePerfClock) return performance.timeOrigin + tImpact * 1000;
+    // a media-timeline clock: count back from the frame being analysed now
+    return nowMs() - (this.frameT - tImpact) * 1000;
   }
 
   private roiToVideo(p: Pt): Pt {
@@ -269,7 +282,10 @@ export class CameraController {
     const v = this.video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: any) => void) => number };
     const onFrame = (now: number, meta?: { mediaTime?: number; captureTime?: number }) => {
       if (!alive) return;
+      // captureTime and `now` are on the performance.now() clock; mediaTime is the video's own timeline
+      this.framePerfClock = !!meta?.captureTime || meta?.mediaTime === undefined;
       const t = meta?.captureTime ? meta.captureTime / 1000 : meta?.mediaTime ?? now / 1000;
+      this.frameT = t;
       this.process(t);
       this.drawOverlay();
       if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(onFrame);

@@ -20,6 +20,8 @@ export interface FaceOnMeasurement {
   ballDetections: number;
   fps: number;
   tempo?: Tempo | null;
+  /** When the club hit the ball, ms on the server's clock (both cameras share it); absent before clock sync. */
+  impactAt?: number | null;
 }
 
 /**
@@ -37,6 +39,7 @@ export interface DtlMeasurement {
   fpx: number; // focal length, px (full-resolution video pixels)
   fps: number;
   tempo?: Tempo | null;
+  impactAt?: number | null; // as FaceOnMeasurement.impactAt
 }
 
 export type Measurement = FaceOnMeasurement | DtlMeasurement;
@@ -47,7 +50,8 @@ export interface Settings {
 }
 
 export interface ShotResult {
-  id?: number;
+  id?: number; // database row, once saved
+  uid?: string; // the hub's own id for the shot, so a retried save isn't stored twice
   at: string; // ISO time
   club: string;
   hand: Hand;
