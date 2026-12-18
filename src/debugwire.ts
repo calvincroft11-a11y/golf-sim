@@ -6,24 +6,14 @@
 import type { CameraRole } from "./types";
 import type { GrayFrame } from "./vision/gray";
 import type { ShotDebug } from "./vision/detector";
-import type { Msg } from "./net";
+import type { DebugFrame, DebugHeader } from "./protocol";
+
+export type { DebugHeader };
 
 const MAX_W = 480;
 
-export interface DebugHeader {
-  type: "debug";
-  id: string;
-  role: CameraRole;
-  /** why no shot was measured, or null when one was */
-  why: string | null;
-  n: number;
-  first: number;
-  tImpact: number;
-  marks: ShotDebug["marks"];
-}
-
 /** Messages carrying one shot's debug strip: a header, then one per frame. */
-export function encodeDebug(d: ShotDebug, role: CameraRole, why: string | null): Msg[] {
+export function encodeDebug(d: ShotDebug, role: CameraRole, why: string | null): (DebugHeader | DebugFrame)[] {
   const id = Math.random().toString(36).slice(2, 10);
   const src = d.frames[0];
   const k = src && src.w > MAX_W ? MAX_W / src.w : 1;
@@ -39,7 +29,7 @@ export function encodeDebug(d: ShotDebug, role: CameraRole, why: string | null):
   };
   const full = document.createElement("canvas");
   const small = document.createElement("canvas");
-  const frames: Msg[] = d.frames.map((f, i) => {
+  const frames: DebugFrame[] = d.frames.map((f, i) => {
     full.width = f.w;
     full.height = f.h;
     const ctx = full.getContext("2d")!;
@@ -57,7 +47,7 @@ export function encodeDebug(d: ShotDebug, role: CameraRole, why: string | null):
     if (url.length > 60_000) url = small.toDataURL("image/jpeg", 0.4);
     return { type: "debug-frame", id, i, t: f.t, url };
   });
-  return [header as unknown as Msg, ...frames];
+  return [header, ...frames];
 }
 
 /** Hub side: collects a strip's frames and hands it over once all have arrived. */
@@ -71,9 +61,9 @@ export class DebugAssembler {
     if (!h.n) this.finish();
   }
 
-  async frame(m: Msg) {
+  async frame(m: DebugFrame) {
     const cur = this.cur;
-    if (!cur || m.id !== cur.h.id || typeof m.url !== "string" || cur.frames[m.i] !== null) return;
+    if (!cur || m.id !== cur.h.id || m.i >= cur.frames.length || cur.frames[m.i] !== null) return;
     const img = new Image();
     img.src = m.url;
     try {

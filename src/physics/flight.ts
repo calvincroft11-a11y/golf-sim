@@ -33,7 +33,7 @@ export interface FlightResult {
 const MASS = 0.04593; // kg
 const RADIUS = 0.021335; // m
 const AREA = Math.PI * RADIUS * RADIUS;
-const RHO = 1.194; // kg/m^3, ~25 °C at sea level
+const RHO = 1.194; // kg/m^3: dry air at sea level, 22.5 °C — what AERO was fitted at
 const G = 9.81;
 const SPIN_DECAY_S = 24; // spin e-folding time
 
@@ -73,8 +73,9 @@ export function spinAxisVector(directionDeg: number, spinAxisDeg: number): Vec3 
   return [wx * Math.cos(dir) - wz * Math.sin(dir), wy, wx * Math.sin(dir) + wz * Math.cos(dir)];
 }
 
-export function simulate(lc: LaunchConditions, opts: { dt?: number; groundFirmness?: number } = {}): FlightResult {
+export function simulate(lc: LaunchConditions, opts: { dt?: number; groundFirmness?: number; airDensity?: number } = {}): FlightResult {
   const dt = opts.dt ?? 0.002;
+  const rho = opts.airDensity ?? RHO;
   const v0 = lc.ballSpeed;
   const la = lc.launchDeg * DEG;
   const dir = lc.directionDeg * DEG;
@@ -87,7 +88,7 @@ export function simulate(lc: LaunchConditions, opts: { dt?: number; groundFirmne
     const sp = norm(v);
     const w = omega0 * Math.exp(-t / SPIN_DECAY_S);
     const { cd, cl } = aeroCoefficients(sp, w);
-    const k = (0.5 * RHO * AREA * sp) / MASS;
+    const k = (0.5 * rho * AREA * sp) / MASS;
     // lift direction: ω̂ × v̂, magnitude Cl
     const l = cross(axis, v);
     const ln = norm(l) || 1;

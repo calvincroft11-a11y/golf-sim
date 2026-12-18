@@ -2,14 +2,16 @@ import QRCode from "qrcode";
 import "../style.css";
 import { CameraController, listCameras, type CamStatus } from "../camera";
 import { Signaling, newCode, newToken } from "../net";
-import { newId } from "../reliable";
+import { parsePhoneMsg, type HubMsg, type PhoneMsg } from "../protocol";
 import { CLUBS } from "../physics/clubs";
 import { DebugAssembler, type DebugHeader } from "../debugwire";
+import { DEFAULT_CONDITIONS, type Conditions, type Firmness } from "../physics/air";
 import { combineShot } from "../physics/combine";
 import { ShotAssembler } from "./assembler";
+import { ShotStore } from "./shots";
 import { PreviewReceiver } from "../rtc";
 import { fakeMeasurements } from "../testshot";
-import type { CameraRole, DtlMeasurement, FaceOnMeasurement, Hand, Measurement, ShotResult } from "../types";
+import type { CameraRole, Hand, ShotResult } from "../types";
 import { renderDebug } from "../ui/debug";
 import type { FlightView, View } from "../ui/flight3d";
 import { renderHistory } from "../ui/history";
@@ -44,6 +46,13 @@ const settings = {
   club: store.get("club", "7i"),
   hand: store.get("hand", "right") as Hand,
   laptopRole: store.get("laptopRole", "dtl") as LaptopRole,
+  conditions: ((): Conditions => {
+    try {
+      return { ...DEFAULT_CONDITIONS, ...JSON.parse(store.get("conditions", "{}")) };
+    } catch {
+      return DEFAULT_CONDITIONS;
+    }
+  })(),
 };
 const phoneRole = (): CameraRole => (settings.laptopRole === "faceon" ? "dtl" : "faceon");
 
@@ -62,6 +71,22 @@ handSel.onchange = () => {
   store.set("hand", settings.hand);
   sendConfig();
 };
+// playing conditions (Setup tab), entered in feet and °F
+const condAlt = $<HTMLInputElement>("#cond-alt"), condTemp = $<HTMLInputElement>("#cond-temp"), condGround = $<HTMLSelectElement>("#cond-ground");
+condAlt.value = String(Math.round(settings.conditions.altitudeM / 0.3048));
+condTemp.value = String(Math.round(settings.conditions.tempC * 1.8 + 32));
+condGround.value = settings.conditions.firmness;
+const saveConditions = () => {
+  const ft = Number(condAlt.value), f = Number(condTemp.value);
+  settings.conditions = {
+    altitudeM: Number.isFinite(ft) ? Math.max(-1000, Math.min(15000, ft)) * 0.3048 : DEFAULT_CONDITIONS.altitudeM,
+    tempC: Number.isFinite(f) && condTemp.value !== "" ? (Math.max(0, Math.min(120, f)) - 32) / 1.8 : DEFAULT_CONDITIONS.tempC,
+    firmness: condGround.value as Firmness,
+  };
+  store.set("conditions", JSON.stringify(settings.conditions));
+};
+condAlt.onchange = condTemp.onchange = condGround.onchange = saveConditions;
+
 const roleSel = $<HTMLSelectElement>("#laptop-role");
 roleSel.value = settings.laptopRole;
 
@@ -193,7 +218,7 @@ function updateRoleLabels() {
 updateRoleLabels();
 
 // --- phone pairing ------------------------------------------------------------
-const sig = new Signaling(code, "hub");
+const sig = new Signaling<HubMsg, PhoneMsg>(code, "hub", parsePhoneMsg);
 let phoneStatus: (CamStatus & { at: number }) | null = null;
 let phoneConnected = false;
 
@@ -239,20 +264,20 @@ sig.on("peer-left", () => {
 });
 sig.on("connection", (m) => $("#server-pill").classList.toggle("ok", m.up));
 sig.on("status", (m) => {
-  phoneStatus = { ...(m.status as CamStatus), at: performance.now() };
+  phoneStatus = { ...m.status, at: performance.now() };
   if (!phoneConnected) setPhoneConnected(true);
   renderCamStatus($("#phone-status"), phoneStatus);
 });
-sig.on("measurement", (m) => assembler.add(m.m as Measurement));
+sig.on("measurement", (m) => assembler.add(m.m));
 sig.on("miss", (m) => {
-  if (m.role === "faceon") assembler.faceOnMissed(String(m.why), typeof m.impactAt === "number" ? m.impactAt : null);
+  if (m.role === "faceon") assembler.faceOnMissed(m.why, m.impactAt);
   else toast(`Phone (down-the-line): ${m.why}`, "warn");
 });
 // the phone's frames around impact, for the Impact frames tab
 const phoneDebug = new DebugAssembler((d, h: DebugHeader) =>
   renderDebug($("#debug"), d, `Phone (${camName(h.role)}) — ${h.why ? `missed: ${h.why}` : "shot measured"}`),
 );
-sig.on("debug", (m) => phoneDebug.header(m as unknown as DebugHeader));
+sig.on("debug", (m) => phoneDebug.header(m));
 sig.on("debug-frame", (m) => void phoneDebug.frame(m));
 sig.on("hello", () => sendConfig());
 
@@ -305,10 +330,21 @@ function whyNoFaceOn(miss: string | null): string {
 }
 
 // --- shots & history ----------------------------------------------------------
-let shots: ShotResult[] = [];
+const shotStore = new ShotStore({
+  session: code,
+  api,
+  storage: { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) },
+  onChange: () => {
+    drawHistory();
+    const n = shotStore.pending;
+    $("#history-note").textContent = n
+      ? `${n} shot${n > 1 ? "s" : ""} not saved to the database yet — kept in this browser and retried automatically.`
+      : "";
+  },
+});
 
 function showShot(s: ShotResult) {
-  renderStats(statsEl, s, shots);
+  renderStats(statsEl, s, shotStore.shots);
   if (!view) {
     queuedShot = s;
     return;
@@ -316,105 +352,21 @@ function showShot(s: ShotResult) {
   view.play(s.trajectory, s.landIndex, s.flightTime);
 }
 
-// Shots not yet confirmed saved, kept in this browser so they survive a
-// reload or an outage and are retried until the server has them.
-const unsavedKey = `unsaved.${code}`;
-let unsaved: ShotResult[] = (() => {
-  try {
-    return JSON.parse(store.get(unsavedKey, "[]")) as ShotResult[];
-  } catch {
-    return [];
-  }
-})();
-const persistUnsaved = () => {
-  try {
-    store.set(unsavedKey, JSON.stringify(unsaved));
-  } catch {
-    /* storage full: they're still retried while this tab is open */
-  }
-};
-let flushing = false;
-
-function updateSaveNote() {
-  $("#history-note").textContent = unsaved.length
-    ? `${unsaved.length} shot${unsaved.length > 1 ? "s" : ""} not saved to the database yet — kept in this browser and retried automatically.`
-    : "";
-}
-
-async function flushUnsaved() {
-  if (flushing) return;
-  flushing = true;
-  try {
-    while (unsaved.length) {
-      const s = unsaved[0];
-      const r = await api("/api/shots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: code, shot: s }) });
-      if (!r.ok) break;
-      const id = ((await r.json()) as { id: number }).id;
-      unsaved = unsaved.filter((x) => x.uid !== s.uid);
-      persistUnsaved();
-      const live = shots.find((x) => x.uid === s.uid);
-      if (live) live.id = id;
-      // deleted while it was being saved: delete it on the server too
-      else await api(`/api/shots/${id}?session=${code}`, { method: "DELETE" }).catch(() => {});
-    }
-  } catch {
-    /* offline: try again later */
-  } finally {
-    flushing = false;
-    updateSaveNote();
-  }
-}
-
 function saveShot(s: ShotResult) {
-  s.uid ??= newId();
-  shots.unshift(s);
-  renderStats(statsEl, s, shots); // dispersion now includes this shot
-  drawHistory();
-  unsaved.push(s);
-  if (unsaved.length > 200) unsaved = unsaved.slice(-200);
-  persistUnsaved();
-  void flushUnsaved();
+  shotStore.add(s);
+  renderStats(statsEl, s, shotStore.shots); // dispersion now includes this shot
 }
-window.addEventListener("online", () => void flushUnsaved());
-sig.on("connection", (m) => m.up && void flushUnsaved());
-setInterval(() => unsaved.length && void flushUnsaved(), 30_000);
+window.addEventListener("online", () => void shotStore.flush());
+sig.on("connection", (m) => m.up && void shotStore.flush());
+setInterval(() => shotStore.pending && void shotStore.flush(), 30_000);
 
 function drawHistory() {
-  renderHistory(
-    $("#history"),
-    shots,
-    (s) => showShot(s),
-    async (s) => {
-      shots = shots.filter((x) => x !== s);
-      drawHistory();
-      if (s.uid && unsaved.some((x) => x.uid === s.uid)) {
-        unsaved = unsaved.filter((x) => x.uid !== s.uid);
-        persistUnsaved();
-        updateSaveNote();
-      }
-      if (s.id) await api(`/api/shots/${s.id}?session=${code}`, { method: "DELETE" }).catch(() => {});
-    },
-  );
+  renderHistory($("#history"), shotStore.shots, (s) => showShot(s), (s) => void shotStore.remove(s));
 }
 
-async function loadHistory() {
-  try {
-    const r = await api(`/api/shots?session=${code}&limit=100`);
-    if (r.ok) shots = (await r.json()) as ShotResult[];
-  } catch {
-    /* offline */
-  }
-  // add shots still waiting to be saved, unless the server already has them
-  const have = new Set(shots.map((s) => s.uid).filter(Boolean));
-  // the server's times are SQLite UTC ("2026-12-18 09:30:00"), local ones ISO
-  const when = (t: string) => Date.parse(/^\d{4}-\d\d-\d\d \d/.test(t) ? `${t.replace(" ", "T")}Z` : t) || 0;
-  shots = [...unsaved.filter((s) => !have.has(s.uid)), ...shots].sort((a, b) => when(b.at) - when(a.at));
-  drawHistory();
-  if (shots[0]) renderStats(statsEl, shots[0], shots);
-  updateSaveNote();
-  void flushUnsaved();
-}
-loadHistory();
+shotStore.load().then(() => {
+  if (shotStore.shots[0]) renderStats(statsEl, shotStore.shots[0], shotStore.shots);
+});
 
 $("#test-shot").onclick = () => {
   const { fo, dtl } = fakeMeasurements(settings.club, settings.hand);

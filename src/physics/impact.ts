@@ -18,6 +18,7 @@ export interface ImpactInput {
   directionDeg: Metric; // + right
   pathDeg: Metric; // + right
   clubSpeed: number | null; // measured m/s, if any
+  attackDeg?: number | null; // from the face-on club track, if it was seen
 }
 
 export interface ImpactOutput {
@@ -68,7 +69,10 @@ export function estimateImpact(inp: ImpactInput): ImpactOutput {
   const ftp = face - path;
 
   // --- vertical: launch ≈ k·dynamicLoft + (1-k)·attack ---
-  const attack = club.refAttackDeg; // can't be measured reliably at 60 fps
+  // From the club sole's last two sightings when the face-on camera caught
+  // both; otherwise the club's typical value.
+  const attackSeen = typeof inp.attackDeg === "number" && Number.isFinite(inp.attackDeg);
+  const attack = attackSeen ? inp.attackDeg! : club.refAttackDeg;
   const dl = (inp.launchDeg.value - (1 - k) * attack) / k;
   const dlRef = (club.refLaunchDeg - (1 - k) * club.refAttackDeg) / k;
   const spinLoft = Math.max(2, dl - attack);
@@ -90,7 +94,7 @@ export function estimateImpact(inp: ImpactInput): ImpactOutput {
     faceDeg: m(face, faceSrc),
     faceToPathDeg: m(ftp, faceSrc),
     faceLabel: faceLabelFor(face, inp.hand),
-    attackDeg: m(attack, "assumed"),
+    attackDeg: m(attack, attackSeen ? "estimated" : "assumed"),
     dynamicLoftDeg: dl,
     spinLoftDeg: spinLoft,
     spinRpm: m(spin, "estimated"),

@@ -2,6 +2,7 @@
  * Merge the face-on and down-the-line measurements into one shot.
  */
 import { clubById, refSmash } from "./clubs";
+import { airDensity, DEFAULT_CONDITIONS, FIRMNESS } from "./air";
 import { simulate } from "./flight";
 import { estimateImpact } from "./impact";
 import { classifyShot, curveOffStartLine } from "./shape";
@@ -94,16 +95,25 @@ export function combineShot(fo: FaceOnMeasurement, dtl: DtlMeasurement | null, s
     directionDeg: direction,
     pathDeg: path,
     clubSpeed: fo.clubSpeed,
+    attackDeg: fo.attackDeg ?? null,
   });
   notes.push(...imp.notes);
 
-  const flight = simulate({
-    ballSpeed,
-    launchDeg: launch,
-    directionDeg: direction.value,
-    spinRpm: imp.spinRpm.value,
-    spinAxisDeg: imp.spinAxisDeg.value,
-  });
+  const cond = settings.conditions ?? DEFAULT_CONDITIONS;
+  if (Math.abs(cond.altitudeM) > 30 || Math.abs(cond.tempC - DEFAULT_CONDITIONS.tempC) > 3 || cond.firmness !== "normal")
+    notes.push(
+      `Simulated at ${Math.round(cond.altitudeM / 0.3048).toLocaleString()} ft, ${Math.round(cond.tempC * 1.8 + 32)} °F, ${cond.firmness} ground.`,
+    );
+  const flight = simulate(
+    {
+      ballSpeed,
+      launchDeg: launch,
+      directionDeg: direction.value,
+      spinRpm: imp.spinRpm.value,
+      spinAxisDeg: imp.spinAxisDeg.value,
+    },
+    { airDensity: airDensity(cond.altitudeM, cond.tempC), groundFirmness: FIRMNESS[cond.firmness] ?? 1 },
+  );
 
   const land = flight.points[flight.landIndex];
   const curve = curveOffStartLine(land[0], land[2], direction.value);
@@ -145,6 +155,7 @@ export function combineShot(fo: FaceOnMeasurement, dtl: DtlMeasurement | null, s
     strikeOffsetMm:
       imp.smash.source === "measured" ? m(strikeOffsetMm(imp.smash.value, refSmash(club)), "estimated") : m(0, "assumed"),
     tempo: tempo ? { ...tempo, ratio: m(tempo.backswing / tempo.downswing, "measured") } : undefined,
+    conditions: cond,
     trajectory: flight.points.map((p) => [round(p[0]), round(p[1]), round(p[2])]),
     landIndex: flight.landIndex,
     notes,

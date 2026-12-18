@@ -6,6 +6,7 @@
 import { ballPresence, findBallNear, type BallFix } from "./ball";
 import { findBlobs } from "./blobs";
 import { roiGeometry, type Calibration, type RoiGeometry } from "./calibrate";
+import { attackFromClubTrack } from "../physics/swing";
 import type { GrayFrame, Pt } from "./gray";
 import type { DtlMeasurement, FaceOnMeasurement, Measurement } from "../types";
 
@@ -314,6 +315,8 @@ export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr:
     if (mps > 8 && mps < 70) clubSpeedPx = v;
   }
 
+  const attackDeg = trackAttack(frames, k0, addr, g, toUV, motionThr);
+
   const t0 = frames[k0].t, t1 = frames[k1].t;
   let tImpact = (t0 + t1) / 2;
   let impactFromClub = false;
@@ -377,9 +380,64 @@ export function analyseFaceOn(frames: GrayFrame[], k0: number, k1: number, addr:
       impactFromClub,
       ballDetections: hits.length,
       fps,
+      attackDeg,
     },
     debug,
   };
+}
+
+/** Highest the club sole is looked for, m above the ball: covers one 60 fps frame back along the arc. */
+const SOLE_BAND_M = 0.35;
+
+/**
+ * Attack angle from the club head's sole in the last frames before impact.
+ * The club-speed track above only looks at ball height; one frame earlier at
+ * 60 fps the head is still ~0.2 m up the arc, so this looks higher. It
+ * follows the lowest moving pixels (the sole) and their leading edge, which
+ * the shaft can't drag about the way it can the head's outline.
+ */
+function trackAttack(
+  frames: GrayFrame[],
+  k0: number,
+  addr: BallFix,
+  g: RoiGeometry,
+  toUV: (dx: number, dy: number) => { u: number; v: number },
+  motionThr: number,
+): number | null {
+  const r = addr.r;
+  const pxPerM = 1000 / g.mmPerPx;
+  const top = SOLE_BAND_M * pxPerM;
+  const sole: { frame: number; t: number; u: number; v: number }[] = [];
+  for (let j = Math.max(1, k0 - 3); j <= k0; j++) {
+    const f = frames[j], p = frames[j - 1];
+    const mask = new Uint8Array(f.w * f.h);
+    for (let y = 0; y < f.h; y++) {
+      for (let x = 0; x < f.w; x++) {
+        const i = y * f.w + x;
+        if (Math.abs(f.data[i] - p.data[i]) <= motionThr) continue;
+        const { u, v } = toUV(x - addr.x, y - addr.y);
+        if (v > -1.5 * r && v < top && u < 0.5 * r) mask[i] = 1;
+      }
+    }
+    const blobs = findBlobs(mask, f.w, f.h, Math.max(4, Math.floor(Math.PI * r * r * 0.4)), true);
+    if (!blobs.length) continue;
+    const pts = blobs.flatMap((b) => b.pixels!.map((i) => toUV((i % f.w) - addr.x, ((i / f.w) | 0) - addr.y)));
+    const vs = pts.map((q) => q.v).sort((a, b) => a - b);
+    const vLow = vs[Math.floor(vs.length * 0.03)];
+    const low = pts.filter((q) => q.v <= vLow + r).map((q) => q.u).sort((a, b) => a - b);
+    sole.push({ frame: j, t: f.t, u: low[Math.floor(low.length * 0.97)], v: vLow });
+  }
+  for (let i = sole.length - 1; i > 0; i--) {
+    const a = sole[i - 1], b = sole[i];
+    if (b.frame - a.frame !== 1 || b.u <= a.u) continue;
+    const mps = ((b.u - a.u) / (b.t - a.t) / pxPerM);
+    if (!(mps > 8 && mps < 70)) continue;
+    // arc coordinates: 0 where the face meets the back of the ball
+    const m = (q: typeof a) => ({ u: (q.u + r) / pxPerM, h: q.v / pxPerM });
+    const attack = attackFromClubTrack(m(a), m(b));
+    return attack !== null && attack > -12 && attack < 10 ? attack : null;
+  }
+  return null;
 }
 
 export function analyseDtl(frames: GrayFrame[], k0: number, k1: number, addr: BallFix, g: RoiGeometry, c: Calibration, fps: number): { m: DtlMeasurement; debug: ShotDebug } | { miss: Miss } {

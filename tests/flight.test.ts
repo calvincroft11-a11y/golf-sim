@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { simulate, spinAxisVector, spinComponents } from "../src/physics/flight";
+import { airDensity } from "../src/physics/air";
 import { CLUBS } from "../src/physics/clubs";
 import { toMps, yd } from "../src/physics/units";
 
@@ -40,5 +41,26 @@ describe("spin components", () => {
     const { backspin, sidespin } = spinComponents(1, 20);
     expect(Math.abs(ax[1])).toBeCloseTo(Math.abs(sidespin), 6);
     expect(Math.abs(ax[2])).toBeCloseTo(Math.abs(backspin), 6);
+  });
+});
+
+describe("playing conditions", () => {
+  it("defaults to the density the flight model was fitted at", () => {
+    expect(airDensity(0, 22.5)).toBeCloseTo(1.194, 3);
+  });
+  it("Denver carries a 7 iron several percent further; cold air shortens it", () => {
+    const lc = { ballSpeed: 120 * 0.44704, launchDeg: 16.3, directionDeg: 0, spinRpm: 7097, spinAxisDeg: 0 };
+    const base = simulate(lc).carry;
+    const denver = simulate(lc, { airDensity: airDensity(1609, 22.5) }).carry;
+    const cold = simulate(lc, { airDensity: airDensity(0, 0) }).carry;
+    expect(denver / base).toBeGreaterThan(1.04);
+    expect(denver / base).toBeLessThan(1.12);
+    expect(cold).toBeLessThan(base);
+  });
+  it("firm ground rolls further than soft", () => {
+    const lc = { ballSpeed: 70, launchDeg: 11, directionDeg: 0, spinRpm: 2700, spinAxisDeg: 0 };
+    const soft = simulate(lc, { groundFirmness: 0.75 }), firm = simulate(lc, { groundFirmness: 1.3 });
+    expect(firm.carry).toBeCloseTo(soft.carry, 6);
+    expect(firm.total - firm.carry).toBeGreaterThan(soft.total - soft.carry);
   });
 });

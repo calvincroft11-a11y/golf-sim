@@ -23,6 +23,8 @@ export interface SceneOpts {
   noise?: number;
   /** club head centre offset from the ball at impact (px), so it sits behind it */
   clubContact?: { x: number; y: number };
+  /** club head offset (px) from where it meets the ball, `dt` s from impact; overrides clubVel's straight line */
+  clubPath?: (dt: number) => { x: number; y: number };
 }
 
 function prng(seed: number) {
@@ -45,8 +47,9 @@ export function renderScene(o: SceneOpts): GrayFrame[] {
     for (let i = 0; i < data.length; i++) data[i] = bg + Math.round((rand() - 0.5) * 2 * noise);
     // club head (dark), visible for ~0.15 s around impact
     if (Math.abs(t - tImp) < 0.15 && clubSpeed > 0) {
-      const cx = o.ball.x + contact.x + o.clubVel.x * (t - tImp);
-      const cy = o.ball.y + contact.y + o.clubVel.y * (t - tImp);
+      const off = o.clubPath ? o.clubPath(t - tImp) : { x: o.clubVel.x * (t - tImp), y: o.clubVel.y * (t - tImp) };
+      const cx = o.ball.x + contact.x + off.x;
+      const cy = o.ball.y + contact.y + off.y;
       for (let y = Math.floor(cy - o.clubSize.h / 2); y < cy + o.clubSize.h / 2; y++)
         for (let x = Math.floor(cx - o.clubSize.w / 2); x < cx + o.clubSize.w / 2; x++)
           if (x >= 0 && y >= 0 && x < o.w && y < o.h) data[y * o.w + x] = 20;

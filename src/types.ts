@@ -1,5 +1,6 @@
 import type { Vec3 } from "./physics/flight";
 import type { Tempo } from "./vision/tempo";
+import type { Conditions } from "./physics/air";
 
 export type CameraRole = "faceon" | "dtl";
 export type Hand = "right" | "left";
@@ -19,6 +20,8 @@ export interface FaceOnMeasurement {
   impactFromClub: boolean; // impact time interpolated from the club (better) vs frame midpoint
   ballDetections: number;
   fps: number;
+  /** from the club sole's last two sightings before impact; null when it wasn't seen in both */
+  attackDeg?: number | null;
   tempo?: Tempo | null;
   /** When the club hit the ball, ms on the server's clock (both cameras share it); absent before clock sync. */
   impactAt?: number | null;
@@ -47,6 +50,7 @@ export type Measurement = FaceOnMeasurement | DtlMeasurement;
 export interface Settings {
   club: string;
   hand: Hand;
+  conditions?: Conditions; // default: sea level, 72.5 °F, normal ground
 }
 
 export interface ShotResult {
@@ -83,6 +87,7 @@ export interface ShotResult {
   lowPoint?: Metric; // m along the target line from the ball, + = ahead (toward target)
   strikeOffsetMm?: Metric; // distance from the sweet spot, direction unknown
   tempo?: { backswing: number; downswing: number; ratio: Metric };
+  conditions?: Conditions; // what the flight was simulated in
   trajectory: Vec3[];
   landIndex: number;
   notes: string[];

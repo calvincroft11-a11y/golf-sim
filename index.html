@@ -71,6 +71,13 @@
         <div class="tab" id="debug-tab" hidden><div id="debug" class="strip"></div>
           <p class="muted">Green = ball at address, blue = club head leading edge, red = ball in flight. If red marks are missing or wrong, add light, use a darker background behind the ball, or recalibrate.</p></div>
         <div class="tab setup" id="setup-tab" hidden>
+          <fieldset class="conditions">
+            <legend>Playing conditions</legend>
+            <label>Altitude <input id="cond-alt" type="number" min="-1000" max="15000" step="100" /> ft</label>
+            <label>Temperature <input id="cond-temp" type="number" min="0" max="120" step="1" /> °F</label>
+            <label>Ground <select id="cond-ground"><option value="soft">Soft</option><option value="normal">Normal</option><option value="firm">Firm</option></select></label>
+            <span class="muted">Thin air (altitude, heat) carries the ball further; firm ground adds roll. Applies to shots from now on.</span>
+          </fieldset>
           <ol>
             <li><b>Face-on camera</b> (the phone by default — it runs at 60 fps): 8–10 ft from the ball, square to the target line, knee height. Keep ~3 ft of space behind the ball and 7+ ft in front of it in the picture.</li>
             <li><b>Down-the-line camera</b> (the laptop by default): 7–10 ft directly behind the ball, on the target line, hip height, looking at the target.</li>
@@ -78,7 +85,7 @@
             <li>When the ring around the ball turns green, it's ready. Hit into the net. Re-tee anywhere near the same spot.</li>
             <li>Bright, even light gives a faster shutter and less blur. A white ball against a darker mat or background works best.</li>
           </ol>
-          <p class="muted"><b>What's measured and what's estimated.</b> The cameras measure ball speed, launch angle and start direction. Club speed is measured when the club head is visible in two frames before impact; otherwise it comes from ball speed and the club's typical smash factor. Club path is a rough estimate from the down-the-line camera. Face angle is worked out from start direction and path (D-plane). Spin is estimated from launch, speed and loft. Carry, total, curve, apex, descent and shot shape come from a ball-flight simulation. Attack angle can't be seen at 60 fps, so it's the club's typical value, and low point follows from it. Dynamic and spin loft are worked out from launch and attack angle. Impact location is a rough distance from the sweet spot based on how far smash factor falls short; toe vs heel isn't visible. Tempo is timed from motion in the whole camera picture: takeaway, the pause at the top, and impact. Dispersion is the spread of landing spots across this session's shots with the same club. Every number shows a tag saying which it is.</p>
+          <p class="muted"><b>What's measured and what's estimated.</b> The cameras measure ball speed, launch angle and start direction. Club speed is measured when the club head is visible in two frames before impact; otherwise it comes from ball speed and the club's typical smash factor. Club path is a rough estimate from the down-the-line camera. Face angle is worked out from start direction and path (D-plane). Spin is estimated from launch, speed and loft. Carry, total, curve, apex, descent and shot shape come from a ball-flight simulation. Attack angle is estimated from the club's sole in the last two frames before impact when the face-on camera catches both (usually irons and wedges at 60 fps); otherwise it's the club's typical value. Low point follows from it. Dynamic and spin loft are worked out from launch and attack angle. Impact location is a rough distance from the sweet spot based on how far smash factor falls short; toe vs heel isn't visible. Tempo is timed from motion in the whole camera picture: takeaway, the pause at the top, and impact. Dispersion is the spread of landing spots across this session's shots with the same club. Every number shows a tag saying which it is.</p>
         </div>
       </section>
     </main>

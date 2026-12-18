@@ -153,6 +153,10 @@ button.del:hover { color: var(--bad); }
 .strip figcaption { color: var(--muted); font-size: 11px; text-align: center; }
 .setup ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 900px; }
 .setup p { max-width: 900px; }
+.setup .conditions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; max-width: 900px; }
+.setup .conditions legend { padding: 0 4px; font-weight: 600; }
+.setup .conditions input { width: 80px; }
+.setup .conditions .muted { flex-basis: 100%; }
 
 #toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 10; }
 .toast { background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 10px 14px; border-radius: 8px; max-width: 360px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4); }

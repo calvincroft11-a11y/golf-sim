@@ -2,6 +2,7 @@ import "../style.css";
 import { CameraController } from "../camera";
 import { encodeDebug } from "../debugwire";
 import { Signaling } from "../net";
+import { parseHubMsg, type HubMsg, type PhoneMsg } from "../protocol";
 import { PreviewSender } from "../rtc";
 import type { CameraRole } from "../types";
 
@@ -10,7 +11,7 @@ const params = new URLSearchParams(location.search);
 const codeInput = $<HTMLInputElement>("#code");
 codeInput.value = (params.get("code") || localStorage.getItem("golfsim.phoneCode") || "").toUpperCase();
 
-let sig: Signaling | null = null;
+let sig: Signaling<PhoneMsg, HubMsg> | null = null;
 let preview: PreviewSender | null = null;
 let role: CameraRole = "faceon";
 const cam = new CameraController($("#phone-cam"), role, "phone", "environment");
@@ -42,7 +43,7 @@ cam.onMiss = (why, d, impactMs) => {
   sendDebug(() => encodeDebug(d, role, why));
 };
 // the frames go after the measurement, off the hot path
-function sendDebug(make: () => { type: string }[]) {
+function sendDebug(make: () => PhoneMsg[]) {
   setTimeout(() => {
     for (const m of make()) sig?.send(m);
   }, 50);
@@ -67,7 +68,7 @@ async function connect() {
   }
   localStorage.setItem("golfsim.phoneCode", code);
   sig?.close();
-  sig = new Signaling(code, "phone");
+  sig = new Signaling<PhoneMsg, HubMsg>(code, "phone", parseHubMsg);
   sig.on("connection", (m) => setStatus(m.up ? `Connected to ${code}` : "Reconnecting…"));
   sig.on("welcome", (m) => {
     sig!.send({ type: "hello" });
@@ -77,9 +78,7 @@ async function connect() {
     sig!.send({ type: "hello" });
     preview?.start();
   });
-  sig.on("config", (m) => {
-    if (m.role === "faceon" || m.role === "dtl") setRole(m.role);
-  });
+  sig.on("config", (m) => setRole(m.role));
   $("#join").hidden = true;
   $("#main").hidden = false;
   try {

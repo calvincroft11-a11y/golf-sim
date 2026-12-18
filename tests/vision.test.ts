@@ -5,6 +5,7 @@ import { findBallAt } from "../src/vision/ball";
 import type { DtlMeasurement, FaceOnMeasurement, Measurement } from "../src/types";
 import { renderScene, type SceneOpts } from "./synthetic";
 import { combineShot, dtlDirection } from "../src/physics/combine";
+import { arcHeight, lowPointFromAttack } from "../src/physics/swing";
 
 const DEG = Math.PI / 180;
 
@@ -56,6 +57,26 @@ describe("face-on detector on synthetic video", () => {
       expect(Math.abs(m.launchDeg - launch)).toBeLessThan(2);
       expect(m.clubSpeed).not.toBeNull();
       expect(Math.abs(m.clubSpeed! - club) / club).toBeLessThan(0.12);
+    });
+  }
+
+  for (const attack of [-5, -2, 2]) {
+    it(`reads a ${attack}° attack angle from a club coming in on the swing arc`, () => {
+      const club = 36;
+      const lp = lowPointFromAttack(attack);
+      const o: SceneOpts = {
+        ...base(50, 15, club),
+        clubPath: (dt) => {
+          const u = club * dt;
+          return { x: u * pxPerM, y: -(arcHeight(u, lp) - arcHeight(0, lp)) * pxPerM };
+        },
+      };
+      const frames = renderScene(o);
+      const shots = run(calibFor("faceon", o, frames[0], { x: 900, y: 220 }), frames);
+      expect(shots).toHaveLength(1);
+      const m = shots[0] as FaceOnMeasurement;
+      expect(m.attackDeg).not.toBeNull();
+      expect(Math.abs(m.attackDeg! - attack)).toBeLessThan(1.5);
     });
   }
 

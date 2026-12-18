@@ -1,7 +1,8 @@
 /** WebSocket link to the pairing room (Durable Object), with auto-reconnect, latency pings, clock sync and reliable messages. */
+import { parseRoomMsg, type RoomMsg } from "./protocol";
 import { backoffMs, ClockSync, Dedupe, newId, nowMs, Outbox } from "./reliable";
 
-export type Msg = { type: string; [k: string]: any };
+type Typed = { type: string };
 
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export function newCode(): string {
@@ -15,13 +16,17 @@ export function newToken(): string {
   return btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export class Signaling {
+/**
+ * `Out`: what this device sends; `In`: what the other device sends, which
+ * `parse` checks before any handler sees it (malformed messages are dropped).
+ */
+export class Signaling<Out extends Typed, In extends Typed> {
   rtt = 0;
   connected = false;
   /** server − local clock, ms, once a ping has come back. */
   readonly clock = new ClockSync();
   private ws: WebSocket | null = null;
-  private handlers = new Map<string, ((m: Msg) => void)[]>();
+  private handlers = new Map<string, ((m: never) => void)[]>();
   private pingTimer = 0;
   private closed = false;
   private attempt = 0;
@@ -29,18 +34,22 @@ export class Signaling {
   private outbox = new Outbox();
   private dedupe = new Dedupe();
 
-  constructor(readonly code: string, readonly role: "hub" | "phone") {
+  constructor(readonly code: string, readonly role: "hub" | "phone", private parse: (x: unknown) => In | null) {
     this.connect();
   }
 
-  on(type: string, fn: (m: Msg) => void) {
+  on<K extends (In | RoomMsg)["type"]>(type: K, fn: (m: Extract<In | RoomMsg, { type: K }>) => void) {
     const list = this.handlers.get(type) ?? [];
-    list.push(fn);
+    list.push(fn as (m: never) => void);
     this.handlers.set(type, list);
   }
 
   /** Best effort: dropped if the link is down. */
-  send(msg: Msg) {
+  send(msg: Out) {
+    this.raw(msg);
+  }
+
+  private raw(msg: unknown) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
@@ -48,7 +57,7 @@ export class Signaling {
    * Resent until the other side acknowledges it (up to ~20 s), across
    * reconnects. The receiver acts on it once however many copies arrive.
    */
-  sendReliable(msg: Msg) {
+  sendReliable(msg: Out) {
     this.outbox.add({ ...msg, rid: newId() }, nowMs());
     this.flush();
   }
@@ -72,9 +81,8 @@ export class Signaling {
     for (const m of this.outbox.due(nowMs(), force)) this.ws.send(JSON.stringify(m));
   }
 
-  private emit(m: Msg) {
-    for (const fn of this.handlers.get(m.type) ?? []) fn(m);
-    for (const fn of this.handlers.get("*") ?? []) fn(m);
+  private emit(m: In | RoomMsg) {
+    for (const fn of this.handlers.get(m.type) ?? []) (fn as (m: In | RoomMsg) => void)(m);
   }
 
   private connect() {
@@ -104,34 +112,39 @@ export class Signaling {
           lost();
           return;
         }
-        this.send({ type: "ping", c: nowMs() });
+        this.raw({ type: "ping", c: nowMs() });
         this.flush();
       }, 2000);
     };
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
-      let m: Msg;
+      let m: { type?: unknown; rid?: unknown; c?: unknown; s?: unknown };
       try {
         m = JSON.parse(e.data);
       } catch {
         return;
       }
+      if (typeof m !== "object" || m === null) return;
       if (m.type === "pong") {
         const now = nowMs();
         this.lastPong = now;
-        this.rtt = now - m.c;
-        this.clock.add(m.c, now, m.s);
+        if (typeof m.c === "number" && typeof m.s === "number") {
+          this.rtt = now - m.c;
+          this.clock.add(m.c, now, m.s);
+        }
         return;
       }
       if (m.type === "ack") {
         this.outbox.ack(String(m.rid));
         return;
       }
-      if (typeof m.rid === "string") {
-        this.send({ type: "ack", rid: m.rid });
+      if (typeof m.rid === "string" && m.rid.length <= 40) {
+        this.raw({ type: "ack", rid: m.rid });
         if (!this.dedupe.first(m.rid, nowMs())) return;
       }
-      this.emit(m);
+      const msg = parseRoomMsg(m) ?? this.parse(m);
+      if (msg) this.emit(msg);
+      else console.warn("Ignored a malformed message", m.type);
     };
     ws.onclose = (e) => lost(e.code);
   }
